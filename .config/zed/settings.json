@@ -1,0 +1,116 @@
+// Zed settings
+//
+// For information on how to configure Zed, see the Zed
+// documentation: https://zed.dev/docs/configuring-zed
+//
+// To see all of Zed's default settings without changing your
+// custom settings, run `zed: open default settings` from the
+// command palette (cmd-shift-p / ctrl-shift-p)
+{
+  "agent": {
+    "dock": "right",
+    "default_model": {
+      "provider": "ollama",
+      "model": "qwen2.5-coder:7b-instruct-q4_K_M",
+      "enable_thinking": false
+    },
+    "sidebar_side": "right",
+    "favorite_models": [],
+    "model_parameters": []
+  },
+  "cli_default_open_behavior": "existing_window",
+  "use_system_window_tabs": false,
+  "focus_follows_mouse": {
+    "enabled": true
+  },
+  "preview_tabs": {
+    "enable_preview_file_from_code_navigation": true
+  },
+  "tab_bar": {
+    "show": false
+  },
+  "title_bar": {
+    "show_project_items": false,
+    "show_branch_status_icon": false,
+    "show_branch_name": false,
+    "show_onboarding_banner": true,
+    "show_sign_in": false,
+    "show_user_menu": true,
+    "show_user_picture": false,
+    "show_menus": true
+  },
+  "file_finder": {
+    "file_icons": true
+  },
+  "vim": {
+    "cursor_shape": {
+      "insert": "bar"
+    }
+  },
+  "toolbar": {
+    "code_actions": true ,
+    "selections_menu": true,
+    "agent_review": true
+  },
+  "scrollbar": {
+    "axes": {
+      "vertical": true
+    },
+    "show": "never"
+  },
+  "which_key": {
+    "enabled": true
+  },
+  "ui_font_weight": 450.0,
+  "ui_font_family": ".ZedSans",
+  "buffer_line_height": {
+    "custom": 1.5
+  },
+  "auto_update": false,
+  "outline_panel": {
+    "button": false,
+    "dock": "left"
+  },
+  "project_panel": {
+    "dock": "left"
+  },
+  "buffer_font_family": "JetBrainsMono Nerd Font",
+  "buffer_font_weight": 500.0,
+  "telemetry": {
+    "diagnostics": false,
+    "metrics": false,
+    "anthropic_retention": false
+  },
+  "restore_on_startup": "empty_tab",
+  "session": {
+    "trust_all_worktrees": true
+  },
+  "default_open_behavior": "new_window",
+  "when_closing_with_no_tabs": "keep_window_open",
+  "terminal": {
+    "max_scroll_history_lines": 10000,
+    "dock": "bottom",
+    "working_directory": "current_file_directory",
+    "shell": {
+      "program": "/bin/zsh"
+    },
+    "font_family": "JetBrainsMono Nerd Font"
+  },
+  "ui_font_size": 16.0,
+  "buffer_font_size": 17.0,
+  "theme": "Catppuccin Frappé",
+}
+
+
+
+{
+  // Other settings
+  "lsp": {
+    "tinymist": {
+      "settings": {
+        "exportPdf": "onSave",
+        "outputPath": "$root/$dir/$name",
+      },
+    },
+  },
+}

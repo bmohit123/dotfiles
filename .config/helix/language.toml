@@ -1,0 +1,32 @@
+
+# [language-server.markdown-oxide]
+# command = "markdown-oxide"
+
+# [[language]]
+# name = "markdown"
+# language-servers = ["markdown-oxide"]   
+[language-server.marksman]
+command = "marksman"
+args = ["server"]
+
+[[language]]
+name = "markdown"
+language-servers = ["marksman"]   
+
+# Define the Tinymist language server
+[language-server.tinymist]
+command = "tinymist"
+
+# Optional: Enable live preview in browser and auto-export PDF
+config = { 
+  exportPdf = "onType", 
+  preview.background.enabled = true, 
+  preview.background.args = ["--data-plane-host=127.0.0.1:23635", "--invert-colors=never", "--open"] 
+}
+
+# Register Typst language
+[[language]]
+name = "typst"
+language-servers = ["tinymist"]
+auto-format = true
+formatter = { command = "typstyle" } # Optional: requires 'cargo install typstyle'   
