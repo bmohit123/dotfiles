@@ -5,7 +5,7 @@ It uses **one shared config** for both backup and restore, so you only edit one 
 
 ## Main idea (important)
 
-- Shared config lives in: `scripts/dotfiles.py`
+- Shared config lives in: `scripts/dotfiles`
 - Edit `INCLUDE` / `EXCLUDE_PATTERNS` there
 - Both backup and restore use that same config
 
@@ -44,43 +44,43 @@ git diff --stat
 
 ```bash
 # See configured items
-python3 scripts/dotfiles.py list
+python3 scripts/dotfiles list
 
 # Preview backup/sync changes (no writes)
-python3 scripts/dotfiles.py sync --dry-run
+python3 scripts/dotfiles sync --dry-run
 
 # Backup/sync changed files into ./dotfiles
-python3 scripts/dotfiles.py sync
+python3 scripts/dotfiles sync
 
 # Preview restore (no writes)
-python3 scripts/dotfiles.py restore --dry-run
+python3 scripts/dotfiles restore --dry-run
 
 # Restore missing + changed files
-python3 scripts/dotfiles.py restore
+python3 scripts/dotfiles restore
 
 # Restore only missing files (don't overwrite existing)
-python3 scripts/dotfiles.py restore --only-missing
+python3 scripts/dotfiles restore --only-missing
 
 # Restore only one file/folder
-python3 scripts/dotfiles.py restore --path .config/kitty
+python3 scripts/dotfiles restore --path .config/kitty
 ```
 
 ### Compatibility wrappers (same shared config)
 
 ```bash
-python3 scripts/sync_dotfiles.py --dry-run
-python3 scripts/sync_dotfiles.py
+python3 scripts/sync_dotfiles --dry-run
+python3 scripts/sync_dotfiles
 
-python3 scripts/restore_dotfiles.py --dry-run
-python3 scripts/restore_dotfiles.py --only-missing
-python3 scripts/restore_dotfiles.py --path .config/kitty
+python3 scripts/restore_dotfiles --dry-run
+python3 scripts/restore_dotfiles --only-missing
+python3 scripts/restore_dotfiles --path .config/kitty
 ```
 
 ## Typical workflow
 
 ```bash
 # after changing configs on your machine
-python3 scripts/dotfiles.py sync
+python3 scripts/dotfiles sync
 git add -A
 git commit -m "Update dotfiles"
 git push
@@ -88,15 +88,15 @@ git push
 
 ```bash
 # after deleting/breaking configs
-python3 scripts/dotfiles.py restore --dry-run
-python3 scripts/dotfiles.py restore
+scripts/dotfiles restore --dry-run
+scripts/dotfiles restore
 ```
 
 ## Add a new config to backup
 
-1. Open `scripts/dotfiles.py`
+1. Open `scripts/dotfiles`
 2. Add the path (relative to `$HOME`) to `INCLUDE`
-3. Run `python3 scripts/dotfiles.py sync`
+3. Run `python3 scripts/dotfiles sync`
 
 No need to update restore separately (it uses the same config / same backup contents).
 
