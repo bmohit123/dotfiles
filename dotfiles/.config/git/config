@@ -1,0 +1,15 @@
+# MOVED from ~/.gitconfig to XDG location ~/.config/git/config (decluttering $HOME)
+# git reads this natively, no env var needed.
+#
+# Global git identity
+[user]
+	email = bmohit123@users.noreply.github.com
+	name = bmohit123
+# Default branch name for new repos
+[init]
+	defaultBranch = main
+
+[alias]
+	userstat=!"git config user.name && git config user.email"
+[core]
+	editor = helix

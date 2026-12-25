@@ -1,0 +1,96 @@
+# appearance.toml - how Noctalia looks: palette, app theming, wallpaper, popups.
+# Edit this file when the question is "what colours / what does it look like".
+#
+# CONVENTION: lines starting with "#~ " are experiments. Delete the "#~ " to
+# switch one on, run `noctalia msg config-reload`. List them all:
+#   grep -n '^#~' ~/.config/noctalia/*.toml
+# Experiments are keys that are not set yet. To change a value that is already
+# set, edit that line (the comment next to it lists alternatives).
+#
+# Reference (v5.4.x): .../theming/  .../desktop/wallpaper/
+# `noctalia config validate` reports unknown keys. Palette and theme-mode
+# commands: noctalia msg color-scheme-get / theme-mode-toggle (these write to
+# the state file, which this file overrides at the next login).
+#
+# History
+#   - [theme] source, mode and wallpaper_scheme used to exist only in the state
+#     file (written by the Settings UI). They are set here now because the
+#     state file's [theme] table is stripped at every login.
+#   - [backdrop] came from the old user-templates.toml, which is gone. It is a
+#     live setting, so it moved here.
+#   - Deleted from that file: the sddm-noctalia and nvim-base16 user templates.
+#     nvim is not installed, and the sddm one wrote into /usr/share (needs
+#     root). The file was a leftover from another user's config.
+#   - The current wallpaper path is runtime state, not config. It stays in
+#     ~/.local/state/noctalia/settings.toml ([wallpaper.*], not stripped).
+
+[theme]
+builtin           = "Tokyo-Night"        # Ayu Catppuccin Dracula Eldritch Gruvbox Kanagawa Noctalia Nord "Rosé Pine" Tokyo-Night
+community_palette = "Tokyo Night Storm" # only used when source = "community"
+source            = "community"          # builtin | wallpaper | community | custom
+mode              = "dark"               # dark | light | auto (auto follows sunrise/sunset from [location])
+wallpaper_scheme  = "m3-content"         # used when source = "wallpaper": m3-tonal-spot m3-content m3-fruit-salad m3-rainbow m3-monochrome vibrant faithful soft dysfunctional muted
+#~ shell_mode        = "follow"          # follow | dark | light | auto: Noctalia's own look, apart from apps
+#~ pure_black_dark   = false             # pure black backgrounds in dark mode
+sync_color_scheme = true              # also set the GNOME/portal dark preference (browsers, Qt, GTK read it)
+#~ custom_palette    = "MyPalette"       # file ~/.config/noctalia/palettes/MyPalette.json, used when source = "custom"
+
+# "umbriel" writes ~/.config/umbriel/noctalia.toml (window border/title/tab
+# colours). That file is generated: never edit or copy it.
+[theme.templates]
+enable_builtin_templates   = true
+builtin_ids                = ["gtk3", "gtk4", "kcolorscheme", "qt", "umbriel", "helix", "alacritty", "luciole" ]   # list all: noctalia theme --list-builtins
+enable_community_templates = true
+community_ids              = ["lsd", "brave", "sioyek", "starship", "opencode", "zed", "yazi", "fzf"]   # fastfetch needs jq; keep it off until jq is installed
+# Your own templates. Keep that file in a sub-folder: every *.toml directly in
+# ~/.config/noctalia is merged into the main config, a sub-folder is not.
+#~ enable_user_templates = true
+#~ user_config           = "~/.config/noctalia/templates/user-templates.toml"
+# In that file, one block per app (paths from your old file as a model):
+#   [templates.myapp]
+#   input_path  = "~/.config/noctalia/templates/myapp.css"
+#   output_path = "~/.config/myapp/theme.css"
+#   post_hook   = "myapp --reload-theme"
+
+[wallpaper]
+directory = "/home/mb41/Pictures/Wallpapers"
+fill_mode = "crop"                       # center | crop | fit | stretch | repeat
+#~ enabled                = true
+#~ fill_color             = "surface"   # shows around "fit"/"center" images; palette role or hex
+#~ transition             = ["fade", "wipe", "disc", "stripes"]   # effects picked at random; omit for all
+#~ transition_duration    = 1500        # ms
+#~ edge_smoothness        = 0.3         # 0.0 to 1.0
+#~ transition_on_startup  = false
+#~ directory_light        = "/home/mb41/Pictures/Wallpapers/Light"   # used in light mode
+#~ directory_dark         = "/home/mb41/Pictures/Wallpapers/Dark"    # used in dark mode
+#~ per_monitor_directories = false
+
+# Change wallpaper by itself.
+#~ [wallpaper.automation]
+#~ enabled          = true
+#~ interval_seconds = 1800
+#~ order            = "random"           # random | alphabetical
+#~ recursive        = true               # also look in sub-folders
+
+# A favourite remembers the wallpaper together with its theme.
+#~ [[wallpaper.favorite]]
+#~ path            = "/home/mb41/Pictures/Wallpapers/nord-arch.png"
+#~ theme_mode      = "dark"              # auto | light | dark
+#~ palette_source  = "builtin"           # builtin | wallpaper | community | custom
+#~ builtin_palette = "Tokyo-Night"
+
+[notification]
+layer = "overlay"             # overlay: above fullscreen apps. top: below them.
+
+[osd]                         # volume / brightness popups
+hide_delay_ms     = 1300
+orientation       = "vertical"
+position          = "top_right"
+position_vertical = "top_right"
+
+# Blurred, tinted copy of the wallpaper used as the compositor backdrop.
+# Off by default in Noctalia; it was on in your old file.
+[backdrop]
+enabled        = true
+blur_intensity = 0.5          # 0.0 no blur, 1.0 maximum
+jint_intensity = 0.3          # 0.0 no tint, 1.0 opaque (tint colour is not configurable)

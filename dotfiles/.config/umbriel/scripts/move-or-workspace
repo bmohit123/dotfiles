@@ -1,0 +1,25 @@
+#!/bin/sh
+# move-or-workspace <left|right>
+# Moves the focused window left/right. If it can't move any further (already at
+# the edge), sends it to the previous/next workspace instead, and follows it.
+# Used by Mod+Shift+Left/Right in keybinds.toml.
+
+case $1 in
+  left)  dir=left;  fallback=window-move-to-workspace-previous ;;
+  right) dir=right; fallback=window-move-to-workspace-next ;;
+  *) echo "usage: ${0##*/} <left|right>" >&2; exit 2 ;;
+esac
+
+before=$(umbriel windows --json) || exit 1
+umbriel msg "column-move-$dir" || exit 1
+
+# Poll briefly instead of one fixed sleep: exit as soon as the layout changes.
+i=0
+while [ "$i" -lt 5 ]; do
+  sleep 0.01
+  after=$(umbriel windows --json) || exit 1
+  [ "$after" != "$before" ] && exit 0
+  i=$((i + 1))
+done
+
+exec umbriel msg "$fallback"

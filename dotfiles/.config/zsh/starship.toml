@@ -1,0 +1,92 @@
+"$schema" = 'https://starship.rs/config-schema.json'
+
+add_newline = true
+
+format = """
+ $directory$os$git_branch$git_status $python$c$nodejs$rust$golang $cmd_duration
+ $character"""
+
+[os]
+disabled = true
+format = "[$symbol](#blue) "
+[os.symbols]
+
+# Arch = " 󰣇"
+Garuda = " "
+# Arch = " ☯"
+
+[cmd_duration]
+min_time = 301
+format = 'took [$duration](bold yellow)'
+
+[directory]
+style = "fg:#e4e5e5 bg:#769ff0"
+format = "[ $path ]($style)"
+truncation_length = 4
+truncation_symbol = "…/"
+
+[directory.substitutions]
+"Documents" = "󰈙 "
+"Downloads" = " "
+"Music" = " "
+"Pictures" = " "
+"Engineering.exe" =  "☢ "
+"Projects" = "🛠"
+"Node" = "ꕤ "
+
+[git_branch]
+symbol = " "
+format = "[$symbol $branch(:$remote_branch)](bold purple) "
+always_show_remote = false
+
+
+[git_status]
+format = "([$ahead_behind$staged$renamed$modified$deleted$typechanged$untracked$stashed$conflicted]($style))"
+style = "bold"
+ahead = "⇡$count "
+behind = "⇣$count "
+diverged = "⇕$ahead_count⇣$behind_count "
+up_to_date = ""
+
+
+staged = "[+$count ]($green)"
+renamed = "[»$count ]($cyan)"
+modified = "[●$count ]($yellow)"
+deleted = "[✘$count ]($red)"
+typechanged = "[±$count ]($yellow)"
+untracked = "[?$count ]($white)"
+stashed = "[✦$count ]($bold_purple)"
+conflicted = "[⚡$count ]($bold_red)"
+
+[git_metrics]
+disabled = true
+format = "([+$added]($added_style) )([-$deleted]($deleted_style) )"
+added_style = "bold green"
+deleted_style = "bold red"
+only_nonzero_diffs = false
+
+[python]
+symbol = ""
+format = "[${symbol}${pyenv_prefix}(\\($virtualenv\\) )]($style) "
+style = "yellow bold"
+
+[nodejs]
+symbol = " 󰜘"
+format = "[$symbol ](green) "
+
+[rust]
+symbol = " "
+format = "[$symbol ](red) "
+
+[golang]
+symbol = " "
+format = "[$symbol ](cyan) "
+
+[c]
+symbol = " "
+format = "[$symbol](blue) "
+
+[character]
+success_symbol = "[--⮞](bold green)"
+error_symbol   = "[✗](bold red)"
+

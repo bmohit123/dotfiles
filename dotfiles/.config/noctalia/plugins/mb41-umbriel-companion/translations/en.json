@@ -1,0 +1,107 @@
+{
+  "error": {
+    "stream_closed": "Umbriel connection closed; retrying.",
+    "stream_failed": "Could not start the Umbriel event stream; retrying."
+  },
+  "layout": {
+    "dwindle": "Dwindle",
+    "master": "Master",
+    "scrolling": "Scrolling",
+    "stacking": "Stacking",
+    "unknown": "Unknown"
+  },
+  "notify": {
+    "action_failed": "Umbriel rejected {action}"
+  },
+  "panel": {
+    "center_column": "Center column",
+    "center_window": "Center floating window",
+    "float": "Toggle floating",
+    "fullscreen": "Toggle fullscreen",
+    "master_count": "Master windows",
+    "master_decrease": "Move the bottom master window to the stack",
+    "master_increase": "Move the top stack window to master",
+    "maximize": "Toggle maximize",
+    "move_column": "Move column here",
+    "move_window": "Move window here",
+    "no_window": "No focused window.",
+    "no_workspace": "No focused workspace.",
+    "no_workspaces": "No workspaces reported.",
+    "pin": "Toggle pinned",
+    "row_tooltip": "Click to switch, right-click for move actions",
+    "settings": "Plugin settings",
+    "switch": "Switch to this workspace",
+    "target": "Focused workspace",
+    "unavailable": "Umbriel is not running, or the umbriel command is not on PATH.",
+    "width": "Width",
+    "width_tooltip": "Set width to {percent}%",
+    "window_section": "Focused window",
+    "workspaces": "Workspaces"
+  },
+  "settings": {
+    "align": {
+      "description": "Cross-axis alignment: start, center, end, or stretch.",
+      "label": "Align"
+    },
+    "color": {
+      "description": "Palette role token such as primary or on_surface, or a hex color such as #rrggbb.",
+      "label": "Text color"
+    },
+    "font_size": {
+      "description": "Label text size in pixels.",
+      "label": "Font size"
+    },
+    "font_weight": {
+      "description": "thin, extralight, light, normal, medium, semibold, bold, extrabold, or heavy.",
+      "label": "Font weight"
+    },
+    "gap": {
+      "description": "Space between child elements, in pixels.",
+      "label": "Gap"
+    },
+    "justify": {
+      "description": "Main-axis alignment: start, center, end, or space_between.",
+      "label": "Justify"
+    },
+    "label_prefix": {
+      "description": "Text placed before every label, such as [.",
+      "label": "Prefix"
+    },
+    "label_suffix": {
+      "description": "Text placed after every label, such as ].",
+      "label": "Suffix"
+    },
+    "layout_labels": {
+      "description": "Map Umbriel layout names to the text shown in the bar. Unlisted layouts are shown unchanged.",
+      "label": "Layout labels"
+    },
+    "max_lines": {
+      "description": "Maximum number of text lines before the label is clipped.",
+      "label": "Maximum lines"
+    },
+    "scratchpad_label": {
+      "description": "Text shown while a visible scratchpad window is open.",
+      "label": "Scratchpad label"
+    },
+    "scroll_cycles_layout": {
+      "description": "Scroll over the widget to cycle scrolling, dwindle, master, and stacking on the focused workspace.",
+      "label": "Scroll cycles the layout"
+    },
+    "unknown_label": {
+      "description": "Text shown briefly before the first Umbriel event arrives.",
+      "label": "Unknown label"
+    }
+  },
+  "submap": {
+    "default": "Default"
+  },
+  "title": "Umbriel",
+  "tooltip": {
+    "layout": "Layout",
+    "scratchpad": "Scratchpad",
+    "submap": "Submap",
+    "waiting": "Waiting for the workspace event stream",
+    "waiting_submap": "Waiting for the submap event stream",
+    "workspace": "Workspace"
+  }
+}

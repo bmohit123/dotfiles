@@ -1,0 +1,25 @@
+{
+  "markdown": {
+    "strictLineBreaks": true
+  },
+  "latex": {
+    "focusMode": false
+  },
+  "terminal": {
+    "enabled": true
+  },
+  "git": {
+    "enabled": true
+  },
+  "keyboard": {
+    "keymap": "vscode"
+  },
+  "lsp": {
+    "enabled": true
+  },
+  "plugins": {
+    "enabled": true
+  },
+  "theme": "dark",
+  "darkTheme": "winc-night"
+}

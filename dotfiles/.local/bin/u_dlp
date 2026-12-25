@@ -1,0 +1,1837 @@
+#!/usr/bin/env python3
+
+"""
+u_dlp - download videos and music from YouTube, then verify every file.
+
+WHY THIS EXISTS
+---------------
+yt-dlp is the downloader. This is a careful wrapper around it, not a
+replacement, and it cannot make YouTube serve formats that do not exist.
+What it adds is everything around the download:
+
+  * one tool for both jobs: plain `u_dlp URL` grabs video at up
+    to 1080p, `u_dlp -x URL` grabs music;
+  * a format ladder that prefers H.264 video + AAC audio - the exact
+    codecs mp4 is made of - so merging is a pure remux with no
+    re-encoding, which is fast and loses nothing;
+  * one honest progress line - real speed, real time remaining - drawn
+    from yt-dlp's own progress data, covering both streams of a video
+    and whole playlists instead of resetting between them;
+  * ffprobe/ffmpeg verification of every file that was downloaded or
+    already existed, and automatic re-download of files that fail;
+  * a fallback when browser-cookie extraction fails.
+
+USAGE
+-----
+    u_dlp                              quick reference (no args)
+    u_dlp URL                          video, up to 1080p, mp4
+    u_dlp -x URL                       music, mp3 V0 + cover art
+    u_dlp 'https://youtube.com/playlist?list=...'
+    u_dlp -P ~/Videos 'https://youtu.be/ID'
+    u_dlp --height 720 'https://youtu.be/ID'
+    u_dlp --subs en 'https://youtu.be/ID'
+    u_dlp -x --quality 320 URL         mp3 at 320 kbit/s
+    u_dlp -x --original URL            keep the original audio codec
+    u_dlp -x --audio-format flac URL
+    u_dlp -n 'https://youtube.com/playlist?list=...'
+
+OPTIONS
+-------
+    -x, --audio            download audio instead of video and convert
+                           it (mp3 by default)
+    --audio-format FORMAT  audio container to convert to: mp3 (default),
+                           m4a, opus, vorbis, flac, wav or aac
+    --quality QUALITY      audio quality: 0-9 for variable bitrate
+                           (default: 0, best VBR) or a number like 320
+                           for constant bitrate
+    --original             audio only: keep the original audio codec
+                           instead of converting
+    --no-thumbnail         audio only: do not embed cover art
+    --no-metadata          do not embed tags (or cover art metadata)
+    --height N             maximum video height (default: 1080)
+    --subs LANGS           embed subtitles; LANGS is a yt-dlp subtitle
+                           language list like en, de or 'en.*'
+    -P, --directory DIR    where to save files (default: ~/Videos for
+                           video, ~/Music for audio, else the current
+                           directory)
+    -o, --output TEMPLATE  yt-dlp output template
+                           (default: %(playlist_index&{:02d} - |)s%(title)s.%(ext)s)
+    -f, --format SELECTOR  try this yt-dlp format selector first;
+                           fallbacks still apply
+    --cookies-from-browser NAME
+                           browser to read cookies from (default: brave)
+    --no-cookies           do not read cookies from a browser
+    --fragments N          concurrent fragments (default: 8)
+    --retries N            repair passes through the format ladder (default: 1)
+    --no-verify            skip verification and repair (not recommended)
+    --full-verify          decode every file completely (slow, thorough)
+    -n, --dry-run          list what would be downloaded, download nothing
+    -v, --verbose          show the exact yt-dlp command
+    --version              show version information
+
+THE DISPLAY
+-----------
+The interface follows the battery command: a boxed plan before the
+download, indented rows, and a boxed result at the end. While
+downloading, one line is redrawn about ten times a second:
+
+    [2/12] 0:07  Song Title         ███████░░░  63%  3.1/4.9 MiB  9.8 MiB/s  ETA 0:02
+
+The leading 0:07 is the time this item has been running. It keeps
+ticking even while yt-dlp is silent (merging, converting, writing
+tags), so a slow step never looks like a frozen screen. The bar covers
+whole files, not single streams: a 1080p video arrives as separate
+video and audio streams, and their byte counters keep accumulating
+instead of resetting to zero when the second one starts, so the speed,
+the remaining time and the average shown at the end are the true ones
+for what is left. The same applies across playlist items. The final box
+reports how many files were verified, their total size, and the total
+time the run took. When the output is piped instead of shown on a
+terminal, the bar is replaced by one line per ten percent so the log
+stays readable. yt-dlp's own log output is captured and folded into the
+display instead of scrolling over it; if a run fails, its last output
+lines are shown in an error box.
+
+EXIT STATUS
+-----------
+    0   every file downloaded and verified
+    1   at least one file failed
+    2   usage error or a required program is missing
+    130 interrupted by the user
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+from collections import deque
+
+VERSION = "1.2"
+PROG = "u_dlp"
+
+MARKER_PG = "@@PG@@"
+MARKER_DONE = "@@DONE@@"
+SEPARATOR = "\x1f"
+
+DEFAULT_TEMPLATE = "%(playlist_index&{:02d} - |)s%(title)s.%(ext)s"
+DEFAULT_HEIGHT = 1080
+DEFAULT_QUALITY = "0"
+DEFAULT_AUDIO_FORMAT = "mp3"
+DEFAULT_FRAGMENTS = 8
+
+AUDIO_FORMATS = ("aac", "flac", "m4a", "mp3", "opus", "vorbis", "wav")
+
+PG_TEMPLATE = "download:" + MARKER_PG + SEPARATOR.join((
+    "%(progress.status)s",
+    "%(progress.downloaded_bytes)s",
+    "%(progress.total_bytes)s",
+    "%(progress.total_bytes_estimate)s",
+    "%(progress.speed)s",
+    "%(progress.eta)s",
+    "%(info.title)s",
+    "%(info.playlist_index)s",
+    "%(info.playlist_count)s",
+))
+
+DONE_TEMPLATE = "after_move:" + MARKER_DONE + SEPARATOR.join((
+    "%(filepath)s",
+    "%(duration)s",
+    "%(webpage_url)s",
+    "%(title)s",
+    "%(playlist_index)s",
+    "%(playlist_count)s",
+))
+
+ITEM_LINE = re.compile(r"Downloading item (\d+) of (\d+)")
+FORMATS_LINE = re.compile(r"Downloading \d+ format\(s\)?: (\S+)")
+
+# ANSI styles, keyed by the names the display uses
+COLORS = {
+    "bold": "1",
+    "dim": "2",
+    "red": "31",
+    "green": "32",
+    "yellow": "33",
+    "cyan": "36",
+}
+
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+# ---------------------------------------------------------------------------
+# small helpers
+
+
+def to_float(value):
+    """Return a float, or None when the value is missing or not a number."""
+
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+
+    return number if number > 0 else None
+
+
+def to_int(value):
+    """Return a positive int, or None."""
+
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+
+    return number if number > 0 else None
+
+
+def first_line(text):
+    """Return the first non-empty line of a string."""
+
+    for line in (text or "").splitlines():
+        line = line.strip()
+
+        if line:
+            return line
+
+    return ""
+
+
+def human_time(seconds):
+    """Format seconds as H:MM:SS or M:SS."""
+
+    seconds = int(round(seconds or 0))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+
+    return f"{minutes}:{secs:02d}"
+
+
+def human_size(size):
+    """Format a byte count."""
+
+    size = float(size or 0)
+
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if size < 1024 or unit == "GiB":
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+
+        size /= 1024
+
+    return f"{size:.1f} GiB"
+
+
+def compact_size(size):
+    """Format a byte count tightly, for the progress line: 725K, 3.1M."""
+
+    size = float(size or 0)
+
+    for unit in ("B", "K", "M", "G"):
+        if size < 1024 or unit == "G":
+            if unit == "B":
+                return f"{size:.0f}B"
+
+            return f"{size:.1f}{unit}" if size < 10 else f"{size:.0f}{unit}"
+
+        size /= 1024
+
+    return f"{size:.1f}G"
+
+
+def default_directory(audio):
+    """Pick the default download directory for the mode."""
+
+    primary = "~/Music" if audio else "~/Videos"
+
+    for candidate in (primary, "~/Downloads"):
+        path = os.path.expanduser(candidate)
+
+        if os.path.isdir(path):
+            return path
+
+    return "."
+
+
+# ---------------------------------------------------------------------------
+# the display
+#
+# The look deliberately follows the battery command: boxed panels, a
+# two-space indent, dim labels and short status words.
+
+
+def visible_width(text):
+    """Return the printed width of text, ignoring ANSI codes and wide chars."""
+
+    width = 0
+
+    for char in ANSI_RE.sub("", str(text)):
+        if unicodedata.combining(char):
+            continue
+
+        width += 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+    return width
+
+
+def pad(text, width):
+    """Pad text to width columns, ignoring colour codes."""
+
+    text = str(text)
+    return text + " " * max(0, width - visible_width(text))
+
+
+def clip(text, width):
+    """Cut text to a printed width, marking the cut with an ellipsis.
+
+    Colour codes are kept, and a reset is appended when the cut lands
+    inside a coloured run.
+    """
+
+    text = str(text)
+
+    if visible_width(text) <= width:
+        return text
+
+    out = []
+    used = 0
+    index = 0
+    coloured = False
+
+    while index < len(text):
+        match = ANSI_RE.match(text, index)
+
+        if match:
+            out.append(match.group(0))
+            coloured = coloured or match.group(0) != "\x1b[0m"
+            index = match.end()
+            continue
+
+        char = text[index]
+        step = 2 if unicodedata.east_asian_width(char) in ("W", "F") else 1
+
+        if used + step > width - 1:
+            break
+
+        out.append(char)
+        used += step
+        index += 1
+
+    out.append("…")
+
+    if coloured:
+        out.append("\x1b[0m")
+
+    return "".join(out)
+
+
+class Screen:
+    """Draw the downloader's interface.
+
+    Everything the user sees goes through this class: the boxed header,
+    the single redrawn progress line and the final summary. The style
+    deliberately matches the battery command - boxed panels, a two-space
+    indent, dim labels. Nothing is redrawn when stdout is not a terminal;
+    the callers then fall back to one line per milestone.
+    """
+
+    def __init__(self):
+        self.tty = sys.stdout.isatty()
+        self.colors = (
+            self.tty
+            and os.environ.get("NO_COLOR") is None
+            and os.environ.get("TERM", "") != "dumb"
+        )
+
+        try:
+            self.columns = shutil.get_terminal_size().columns
+        except OSError:
+            self.columns = 80
+
+        encoding = (sys.stdout.encoding or "").lower().replace("-", "")
+        self.unicode = encoding in ("utf8", "utf8mb4", "")
+
+        if self.unicode:
+            self.bar_fill, self.bar_empty = "█", "░"
+            self.spinner_frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+            self.corners = ("╭", "╮", "╰", "╯", "─", "│")
+        else:
+            self.bar_fill, self.bar_empty = "#", "-"
+            self.spinner_frames = "|/-\\"
+            self.corners = ("+", "+", "+", "+", "-", "|")
+
+        self.width = max(20, min(64, self.columns - 8))
+
+        self._lock = threading.RLock()
+        self._last_draw = 0.0
+        self._has_line = False
+        self._spin = 0
+        self.closed = False
+
+    def paint(self, style, text):
+        """Wrap text in an ANSI style, when colours are enabled."""
+
+        if not self.colors:
+            return str(text)
+
+        return f"\x1b[{COLORS[style]}m{text}\x1b[0m"
+
+    def bold(self, text):
+        return self.paint("bold", text)
+
+    def dim(self, text):
+        return self.paint("dim", text)
+
+    def green(self, text):
+        return self.paint("green", text)
+
+    def yellow(self, text):
+        return self.paint("yellow", text)
+
+    def red(self, text):
+        return self.paint("red", text)
+
+    def cyan(self, text):
+        return self.paint("cyan", text)
+
+    def spin(self):
+        """Return the next spinner frame."""
+
+        self._spin += 1
+        return self.spinner_frames[self._spin % len(self.spinner_frames)]
+
+    def _write(self, text):
+        """Write to stdout, and go quiet if the reader has gone away."""
+
+        if self.closed:
+            return
+
+        try:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            self.closed = True
+
+    def _clear(self):
+        if self._has_line:
+            self._write("\r\x1b[2K")
+
+        self._has_line = False
+
+    def live(self, text, force=False):
+        """Redraw the status line, at most ten times a second."""
+
+        if not self.tty or self.closed:
+            return
+
+        with self._lock:
+            now = time.monotonic()
+
+            if not force and self._has_line and now - self._last_draw < 0.1:
+                return
+
+            self._last_draw = now
+            self._has_line = True
+            self._write("\r\x1b[2K" + text)
+
+    def commit(self, text=""):
+        """Print a finished line, clearing the live line first."""
+
+        with self._lock:
+            self._clear()
+            self._write(text + "\n")
+
+    def end(self):
+        """Clear the live line, if one is on screen."""
+
+        with self._lock:
+            self._clear()
+
+    def rule(self):
+        """Print a dim horizontal rule."""
+
+        self.commit("  " + self.paint("dim", "─" * min(self.columns - 4, 66)))
+
+    def box(self, lines, title=None):
+        """Draw a boxed panel, like the battery command does."""
+
+        left, right, bottom_left, bottom_right, horizontal, vertical = self.corners
+        width = self.width
+
+        with self._lock:
+            self._clear()
+            self._write("  " + left + horizontal * (width + 4) + right + "\n")
+
+            if title:
+                self._write(
+                    "  " + vertical + "  " + pad(self.paint("bold", title), width)
+                    + "  " + vertical + "\n"
+                )
+
+            for line in lines:
+                self._write(
+                    "  " + vertical + "  " + pad(clip(line, width), width)
+                    + "  " + vertical + "\n"
+                )
+
+            self._write(
+                "  " + bottom_left + horizontal * (width + 4) + bottom_right + "\n"
+            )
+
+
+class ItemState:
+    """Everything known about the item currently being downloaded."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.title = ""
+        self.index = None
+        self.count = None
+        self.phase = ""
+        self.formats = ""
+        self.skipped = False
+        self.done_bytes = 0.0
+        self.cur_bytes = 0.0
+        self.cur_total = None
+        self.speed_ema = None
+        self.started = None
+        self.last_event = None
+        self.milestone = -1
+
+    @property
+    def combined(self):
+        return self.done_bytes + self.cur_bytes
+
+    @property
+    def total(self):
+        return self.done_bytes + (self.cur_total or 0.0)
+
+    @property
+    def percent(self):
+        total = self.total
+
+        return self.combined / total if total > 0 else None
+
+    @property
+    def elapsed(self):
+        """Seconds since this item started downloading."""
+
+        if self.started is None:
+            return 0.0
+
+        return max(0.0, time.monotonic() - self.started)
+
+    @property
+    def download_time(self):
+        """Seconds actually spent downloading, excluding merge time."""
+
+        if self.started is None:
+            return 0.0
+
+        end = self.last_event if self.last_event is not None else time.monotonic()
+        return max(0.0, end - self.started)
+
+    def prefix(self):
+        if self.index is None:
+            return ""
+
+        if self.count:
+            return f"[{self.index}/{self.count}] "
+
+        return f"[{self.index}] "
+
+
+def progress_line(screen, state):
+    """Build the live line: elapsed timer, title, bar, size, speed, ETA."""
+
+    title = state.title or "(fetching)"
+    left = f"  {state.prefix()}{screen.paint('dim', human_time(state.elapsed))}  "
+    percent = state.percent
+    combined = state.combined
+    total = state.total
+    speed = state.speed_ema
+
+    stats = []
+
+    if percent is not None:
+        stats.append(f"{percent * 100:3.0f}%")
+
+    if combined:
+        size = compact_size(combined)
+
+        if total > combined:
+            size += "/" + compact_size(total)
+
+        stats.append(size)
+
+    if speed:
+        stats.append(compact_size(speed) + "/s")
+
+        if total > combined:
+            stats.append("ETA " + human_time((total - combined) / speed))
+
+    right = "  ".join(stats)
+    room = screen.columns - visible_width(left) - visible_width(right) - 2
+
+    if not screen.tty:
+        # piped output: one plain line per milestone, no carriage returns
+        text = f"{left}{clip(title, max(12, room))}  {right}"
+        return clip(text.rstrip(), screen.columns)
+
+    if percent is None or room < 16:
+        return clip(left + clip(title, max(8, room)), screen.columns)
+
+    bar_width = min(24, max(8, room // 2))
+    bar_width = max(6, min(bar_width, room - 8))
+    title_width = room - bar_width
+    filled = int(bar_width * max(0.0, min(percent, 1.0)))
+    bar = (
+        screen.paint("cyan", screen.bar_fill * filled)
+        + screen.paint("dim", screen.bar_empty * (bar_width - filled))
+    )
+
+    line = (
+        left + pad(clip(title, title_width), title_width)
+        + " " + bar + " " + right
+    )
+    return clip(line, screen.columns)
+
+
+def phase_line(screen, state):
+    """Build the live line for a post-processing phase."""
+
+    phases = {
+        "waiting": "waiting for the site",
+        "converting": "converting audio",
+        "merging": "merging streams",
+        "remuxing": "remuxing to mp4",
+        "subs": "embedding subtitles",
+        "tagging": "writing tags",
+        "artwork": "preparing cover art",
+        "already downloaded": "already downloaded, checking it",
+    }
+    label = phases.get(state.phase, state.phase)
+    title = state.title or "working"
+    left = f"  {state.prefix()}{screen.paint('dim', human_time(state.elapsed))}  "
+    spinner = screen.paint("cyan", screen.spin())
+    tail = f"  {spinner} {label}…"
+    room = screen.columns - visible_width(left) - visible_width(tail)
+
+    return clip(f"{left}{clip(title, max(12, room))}{tail}", screen.columns)
+
+
+class Ticker:
+    """Redraw the live line between yt-dlp updates.
+
+    During a long merge, conversion or tag write yt-dlp prints nothing,
+    so without this the timer would appear frozen. The thread only
+    redraws; it never touches the download.
+    """
+
+    def __init__(self, screen, state):
+        self.screen = screen
+        self.state = state
+        self.stop_event = threading.Event()
+        self.thread = None
+
+    def __enter__(self):
+        if self.screen.tty:
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
+
+        return self
+
+    def __exit__(self, *exception):
+        self.stop_event.set()
+
+        if self.thread is not None:
+            self.thread.join(timeout=1.0)
+
+        return False
+
+    def _run(self):
+        while not self.stop_event.wait(0.5):
+            if self.state.phase and self.state.started is not None:
+                self.screen.live(phase_line(self.screen, self.state), force=True)
+
+
+# ---------------------------------------------------------------------------
+# yt-dlp plumbing
+
+
+def selector_ladder(opts, first=None):
+    """Return the format selectors to try, best first.
+
+    For video, the first selector asks for H.264 video and AAC audio -
+    the native mp4 codecs - so that merging is a pure remux: no
+    re-encoding, full speed, nothing lost. If a video does not offer
+    that combination the later selectors accept other codecs, still
+    preferring separate video and audio streams over single muxed
+    files. For audio, bestaudio is simply the best there is.
+    """
+
+    if opts.audio:
+        ladder = ["bestaudio/best"]
+    else:
+        height = opts.height
+        ladder = [
+            (f"bv[vcodec^=avc1][height<={height}]+ba[acodec^=mp4a]"
+             f"/bv[vcodec^=avc1][height<={height}]+ba"
+             f"/b[vcodec^=avc1][height<={height}]"),
+            f"bv[height<={height}]+ba/b[height<={height}]",
+            f"best[height<={height}]/best",
+        ]
+
+    if first and first not in ladder:
+        ladder.insert(0, first)
+
+    return ladder
+
+
+def base_command(opts, selector, use_cookies):
+    """Build the common yt-dlp command."""
+
+    command = [
+        "yt-dlp",
+        "--no-colors",
+        "--extractor-args", "youtube:player_client=default,web_embedded",
+        "--yes-playlist",
+        "--ignore-errors",
+        "--continue",
+        "--no-overwrites",
+        "--retries", "10",
+        "--fragment-retries", "10",
+        "--file-access-retries", "10",
+        "--concurrent-fragments", str(opts.fragments),
+        "-P", opts.directory,
+        "-o", opts.output,
+    ]
+
+    if opts.audio:
+        if not opts.original:
+            command += [
+                "-x",
+                "--audio-format", opts.audio_format,
+                "--audio-quality", opts.quality,
+            ]
+
+            if not opts.no_thumbnail:
+                command += ["--embed-thumbnail"]
+    else:
+        command += ["--merge-output-format", "mp4"]
+
+        if opts.subs:
+            command += [
+                "--write-subs",
+                "--embed-subs",
+                "--sub-langs", opts.subs,
+            ]
+
+    if not opts.no_metadata:
+        command += ["--embed-metadata"]
+
+    if selector:
+        command += ["-f", selector]
+
+    if use_cookies and not opts.no_cookies:
+        command += ["--cookies-from-browser", opts.cookies_from_browser]
+
+    return command
+
+
+def parse_progress(state, fields):
+    """Fold a progress marker into the item state."""
+
+    if len(fields) < 6:
+        return
+
+    status = fields[0]
+    downloaded = to_float(fields[1]) or 0.0
+    total = to_float(fields[2]) or to_float(fields[3])
+    speed = to_float(fields[4])
+
+    if len(fields) > 6 and fields[6] not in ("", "NA", "Unknown"):
+        state.title = fields[6]
+
+    index = to_int(fields[7]) if len(fields) > 7 else None
+    count = to_int(fields[8]) if len(fields) > 8 else None
+
+    if index is not None:
+        state.index = index
+
+    if count is not None:
+        state.count = count
+
+    now = time.monotonic()
+
+    if state.started is None:
+        state.started = now
+
+    state.last_event = now
+
+    if status == "finished":
+        # a stream is complete; keep its bytes so the next stream
+        # continues the bar instead of resetting it
+        state.done_bytes += downloaded or state.cur_bytes
+        state.cur_bytes = 0.0
+        state.cur_total = None
+        state.speed_ema = None
+        return
+
+    state.cur_bytes = downloaded
+    state.cur_total = total
+
+    if speed:
+        state.speed_ema = speed if state.speed_ema is None else (
+            state.speed_ema * 0.7 + speed * 0.3
+        )
+
+
+def parse_status(state, line):
+    """Fold a plain yt-dlp log line into the item state."""
+
+    match = ITEM_LINE.search(line)
+
+    if match:
+        state.index = int(match.group(1))
+        state.count = int(match.group(2))
+        state.phase = ""
+        return
+
+    match = FORMATS_LINE.search(line)
+
+    if match:
+        state.formats = match.group(1)
+        return
+
+    if "has already been downloaded" in line:
+        state.skipped = True
+        state.phase = "already downloaded"
+        return
+
+    if line.startswith("[download] Destination:"):
+        state.phase = ""
+        state.started = state.started or time.monotonic()
+        return
+
+    if line.startswith("[download] Sleeping"):
+        state.phase = "waiting"
+        return
+
+    if line.startswith("[ExtractAudio]"):
+        state.phase = "converting"
+        return
+
+    if line.startswith("[Merger]"):
+        state.phase = "merging"
+        return
+
+    if line.startswith("[VideoRemuxer]"):
+        state.phase = "remuxing"
+        return
+
+    if line.startswith("[SubtitlesConvertor]") or line.startswith("[EmbedSubtitle]"):
+        state.phase = "subs"
+        return
+
+    if line.startswith("[Metadata]"):
+        state.phase = "tagging"
+        return
+
+    if line.startswith("[ThumbnailsConvertor]") or line.startswith("[EmbedThumbnail]"):
+        state.phase = "artwork"
+        return
+
+
+def run_download(opts, selector, urls, use_cookies, extra=None, screen=None):
+    """Run yt-dlp, render live progress, and return (exit code, records).
+
+    Each record is (path, duration, webpage_url, title, skipped). yt-dlp's
+    log output is captured and folded into the display instead of being
+    dumped over it; if a run fails the last lines are replayed.
+    """
+
+    command = base_command(opts, selector, use_cookies)
+
+    if extra:
+        command += extra
+
+    command += [
+        "--newline", "--progress", "--no-quiet", "--no-simulate",
+        "--progress-template", PG_TEMPLATE,
+        "--print", DONE_TEMPLATE,
+    ]
+    command += urls
+
+    if opts.verbose:
+        print(f"{PROG}: {shlex.join(command)}", file=sys.stderr)
+
+    if screen is None:
+        screen = Screen()
+
+    state = ItemState()
+    records = []
+    tail = deque(maxlen=60)
+
+    try:
+        process = subprocess.Popen(
+            command,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as error:
+        print(f"{PROG}: cannot run yt-dlp: {error}", file=sys.stderr)
+        return 2, []
+
+    assert process.stdout is not None
+    interrupted = False
+
+    try:
+        with Ticker(screen, state):
+            for raw in process.stdout:
+                line = raw.rstrip("\r\n")
+
+                if line.startswith(MARKER_PG):
+                    parse_progress(state, line[len(MARKER_PG):].split(SEPARATOR))
+                    percent = state.percent
+
+                    if state.phase:
+                        screen.live(phase_line(screen, state), force=True)
+                    elif screen.tty:
+                        screen.live(progress_line(screen, state))
+                    elif percent is not None:
+                        step = int(percent * 10)
+
+                        if step > state.milestone:
+                            state.milestone = step
+                            screen.commit(progress_line(screen, state))
+
+                elif line.startswith(MARKER_DONE):
+                    fields = line[len(MARKER_DONE):].split(SEPARATOR)
+                    path = fields[0].strip()
+
+                    if not path:
+                        continue
+
+                    duration = to_float(fields[1]) if len(fields) > 1 else None
+                    url = fields[2].strip() if len(fields) > 2 else None
+                    title = fields[3].strip() if len(fields) > 3 else ""
+                    skipped = state.skipped
+
+                    finish_item(screen, state, path, title)
+
+                    records.append((
+                        os.path.abspath(path),
+                        duration,
+                        url,
+                        title or state.title,
+                        skipped,
+                    ))
+                    state.reset()
+
+                else:
+                    parse_status(state, line)
+                    tail.append(line)
+
+                    if state.phase and not state.skipped:
+                        screen.live(phase_line(screen, state), force=True)
+                    elif not state.title and not records:
+                        screen.live(
+                            "  " + (state.prefix() or "")
+                            + screen.spin() + " fetching media information…"
+                        )
+    except KeyboardInterrupt:
+        interrupted = True
+    finally:
+        if process.poll() is None:
+            process.kill()
+
+        code = process.wait()
+
+    screen.end()
+
+    if interrupted:
+        raise KeyboardInterrupt
+
+    if code != 0 and not records:
+        lines = [screen.paint("red", f"yt-dlp failed with exit code {code}")]
+
+        if tail:
+            lines += ["", screen.paint("dim", "last output:")]
+            lines += ["  " + line for line in list(tail)[-6:]]
+
+        screen.box(lines, title="error")
+
+    return code, records
+
+
+def finish_item(screen, state, path, title):
+    """Print the summary line for a finished item."""
+
+    title = state.title or title or os.path.basename(path)
+    prefix = state.prefix()
+    size = state.done_bytes
+
+    if state.skipped:
+        screen.commit(
+            f"  {screen.paint('yellow', '=')}  "
+            f"{clip(title, max(20, screen.columns - 30))}  "
+            + screen.paint("dim", "already downloaded, kept")
+        )
+        return
+
+    parts = [human_time(state.elapsed)]
+
+    if size:
+        parts.append(human_size(size))
+
+        if state.download_time > 0.2:
+            parts.append(human_size(size / state.download_time) + "/s")
+
+    if state.formats:
+        parts.append(f"({state.formats})")
+
+    detail = screen.paint("dim", " · ".join(parts))
+    room = max(20, screen.columns - visible_width(detail) - 9)
+
+    screen.commit(
+        f"  {screen.paint('green', '+')}  {prefix}{clip(title, room)}  {detail}"
+    )
+
+
+def looks_like_cookie_error(code, records, used_cookies):
+    """Guess whether a failed run failed because of browser cookies."""
+
+    return used_cookies and code != 0 and not records
+
+
+# ---------------------------------------------------------------------------
+# verification and repair
+
+
+def run_ffmpeg(arguments):
+    """Run ffmpeg quietly and return the completed process."""
+
+    try:
+        return subprocess.run(
+            ["ffmpeg", "-v", "error", *arguments],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None
+
+
+def decode_check(path, full):
+    """Decode part or all of a file and return a list of problems."""
+
+    arguments = ["-i", path, "-map", "0:v?", "-map", "0:a?", "-f", "null", "-"]
+
+    if not full:
+        arguments = ["-t", "2"] + arguments
+
+    result = run_ffmpeg(arguments)
+
+    if result is None:
+        return ["ffmpeg is not available"]
+
+    if result.returncode != 0 or result.stderr.strip():
+        label = "full decode failed" if full else "start of file does not decode"
+        return [f"{label}: " + first_line(result.stderr)]
+
+    return []
+
+
+def verify(path, expected_duration, audio_only, full):
+    """Check a media file. Return (problems, info)."""
+
+    info = {
+        "path": path,
+        "size": 0,
+        "duration": None,
+        "width": None,
+        "height": None,
+    }
+
+    if not os.path.isfile(path):
+        return ["file is missing"], info
+
+    size = os.path.getsize(path)
+    info["size"] = size
+
+    if size == 0:
+        return ["file is empty"], info
+
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-show_streams",
+                "-show_format",
+                "-of", "json",
+                path,
+            ],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return ["ffprobe is not available"], info
+
+    problems = []
+
+    if result.returncode != 0:
+        problems.append(f"ffprobe exited with status {result.returncode}")
+
+    try:
+        data = json.loads(result.stdout or "{}")
+    except json.JSONDecodeError:
+        data = {}
+
+    streams = data.get("streams") or []
+    container = data.get("format") or {}
+    audio = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    video = [stream for stream in streams if stream.get("codec_type") == "video"]
+
+    duration = to_float(container.get("duration"))
+    info["duration"] = duration
+
+    if not streams:
+        problems.append("no audio or video streams")
+
+    if audio_only and not audio:
+        problems.append("no audio stream")
+
+    if not audio_only and not video:
+        problems.append("no video stream")
+
+    if duration is None:
+        problems.append("missing or zero duration")
+
+    if expected_duration and duration:
+        tolerance = max(5.0, expected_duration * 0.02)
+
+        if abs(duration - expected_duration) > tolerance:
+            problems.append(
+                f"duration is {duration:.1f}s, expected {expected_duration:.1f}s"
+            )
+
+    if not audio_only:
+        for stream in video:
+            if not stream.get("pix_fmt"):
+                problems.append("video has no pixel format (likely truncated)")
+
+            width = to_int(stream.get("width"))
+            height = to_int(stream.get("height"))
+
+            if not width or not height:
+                problems.append("video has no frame size")
+            elif info["width"] is None:
+                info["width"] = width
+                info["height"] = height
+
+    if result.stderr.strip():
+        problems.append("ffprobe: " + first_line(result.stderr))
+
+    if not problems:
+        problems.extend(decode_check(path, full))
+
+    return problems, info
+
+
+def describe(info):
+    """Return a short one-line description of a verified file."""
+
+    parts = []
+
+    if info.get("width") and info.get("height"):
+        parts.append(f"{info['width']}x{info['height']}")
+
+    if info.get("duration"):
+        parts.append(human_time(info["duration"]))
+
+    if info.get("size"):
+        parts.append(human_size(info["size"]))
+
+    return "  ".join(parts)
+
+
+def repair_file(path, url, expected_duration, opts, screen):
+    """Download a bad file again and replace it, keeping its timestamp."""
+
+    directory = os.path.dirname(os.path.abspath(path)) or "."
+    ladder = selector_ladder(opts, opts.format)
+
+    try:
+        original = os.stat(path)
+    except OSError:
+        original = None
+
+    for attempt in range(1, opts.retries + 1):
+        for selector in ladder:
+            temp_directory = tempfile.mkdtemp(
+                prefix=".u_dlp-repair-",
+                dir=directory,
+            )
+
+            try:
+                extra = [
+                    "--force-overwrites",
+                    "--no-playlist",
+                    "-P", temp_directory,
+                    "-o", "repair.%(ext)s",
+                ]
+
+                screen.commit(
+                    f"    {screen.paint('yellow', 'retrying')} "
+                    f"{screen.paint('dim', f'pass {attempt}/{opts.retries}')} · "
+                    f"{clip(selector, max(20, screen.columns - 34))}"
+                )
+
+                _, records = run_download(
+                    opts, selector, [url], True, extra, screen,
+                )
+
+                if not records and opts.cookies_from_browser and not opts.no_cookies:
+                    _, records = run_download(
+                        opts, selector, [url], False, extra, screen,
+                    )
+
+                if not records:
+                    continue
+
+                candidate = records[-1][0]
+                problems, info = verify(
+                    candidate,
+                    expected_duration,
+                    opts.audio,
+                    opts.full_verify,
+                )
+
+                if problems:
+                    continue
+
+                os.replace(candidate, path)
+
+                if original is not None:
+                    os.utime(path, (original.st_atime, original.st_mtime))
+
+                return True, info
+            finally:
+                shutil.rmtree(temp_directory, ignore_errors=True)
+
+    return False, None
+
+
+def report_row(screen, mark, style, description, name):
+    """Print one verification row: status, specs, file name."""
+
+    mark = screen.paint(style, mark.ljust(6))
+    used = 4 + 6 + visible_width(description) + 2
+
+    screen.commit(
+        f"    {mark}{description}  {clip(name, max(16, screen.columns - used))}"
+    )
+
+
+def show_header(screen, opts, selector):
+    """Print the opening panel: what will be downloaded and how."""
+
+    if opts.audio:
+        if opts.original:
+            what = "audio · original codec kept"
+        elif len(opts.quality) == 1:
+            what = (
+                f"audio → {opts.audio_format} · "
+                f"V{opts.quality} variable bitrate"
+            )
+        else:
+            what = (
+                f"audio → {opts.audio_format} · "
+                f"{opts.quality.upper()} constant bitrate"
+            )
+    else:
+        what = (
+            f"video · up to {opts.height}p · mp4 · "
+            "H.264 + AAC, no re-encode"
+        )
+
+    screen.box([screen.bold(what)], title=f"{PROG} {VERSION}")
+
+    if opts.no_verify:
+        verify = "off"
+    elif opts.full_verify:
+        verify = "ffprobe + full decode"
+    else:
+        verify = "ffprobe + 2 s decode"
+
+    extras = []
+
+    if opts.audio and not opts.original and not opts.no_thumbnail:
+        extras.append("cover art")
+
+    if not opts.no_metadata:
+        extras.append("tags")
+
+    if not opts.audio and opts.subs:
+        extras.append(f"subtitles {opts.subs}")
+
+    rows = [
+        ("saves to", opts.directory),
+        ("format", selector),
+        ("verify", verify),
+        ("cookies", "none" if opts.no_cookies else opts.cookies_from_browser),
+        ("extras", ", ".join(extras) or "none"),
+        ("started", time.strftime("%H:%M:%S")),
+    ]
+
+    for label, value in rows:
+        label = screen.paint("dim", label.ljust(10))
+        value = clip(str(value), max(20, screen.columns - 16))
+        screen.commit(f"    {label}{value}")
+
+
+def show_result(screen, opts, records, good, kept, repaired, failures,
+                total_size, elapsed):
+    """Print the closing panel: counts, size, time and destination."""
+
+    count = len(records)
+    files = f"{count} file" if count == 1 else f"{count} files"
+    fresh = good - kept - repaired
+    summary = screen.paint("green", f"{fresh} ok") if fresh else ""
+
+    if kept:
+        summary += (" · " if summary else "") + screen.paint(
+            "yellow", f"{kept} kept"
+        )
+
+    if repaired:
+        summary += (" · " if summary else "") + screen.paint(
+            "cyan", f"{repaired} repaired"
+        )
+
+    if failures:
+        summary += (" · " if summary else "") + screen.paint(
+            "red", f"{len(failures)} failed"
+        )
+
+    detail = files
+
+    if total_size:
+        detail += " · " + human_size(total_size)
+
+    detail += " · took " + human_time(elapsed)
+
+    lines = [summary, detail]
+
+    if failures:
+        lines.append(screen.paint("red", "failed files need another try"))
+
+    lines.append("saved to " + opts.directory)
+
+    screen.box(lines, title="Result")
+
+
+def download(opts):
+    """Download every URL, verify the results, and repair failures."""
+
+    screen = Screen()
+    ladder = selector_ladder(opts, opts.format)
+    selector = ladder[0]
+
+    started = time.monotonic()
+    show_header(screen, opts, selector)
+    screen.commit()
+
+    code, records = run_download(opts, selector, opts.paths, True, screen=screen)
+
+    if looks_like_cookie_error(code, records, not opts.no_cookies):
+        screen.commit(
+            "    "
+            + screen.paint("yellow", "browser cookies failed, retrying without them")
+        )
+        screen.commit()
+        code, records = run_download(opts, selector, opts.paths, False, screen=screen)
+
+    if not records:
+        if code == 0:
+            screen.box(["nothing was downloaded"], title="Result")
+
+        return 1
+
+    if opts.no_verify:
+        total_size = 0
+
+        screen.commit()
+
+        for path, _, _, _, _ in records:
+            try:
+                total_size += os.path.getsize(path)
+            except OSError:
+                pass
+
+            screen.commit("    " + path)
+
+        screen.commit()
+        show_result(
+            screen, opts, records, len(records), 0, 0, [],
+            total_size, time.monotonic() - started,
+        )
+        return 0 if code == 0 else 1
+
+    good = 0
+    kept = 0
+    repaired = 0
+    failures = []
+    total_size = 0.0
+
+    screen.commit()
+    screen.commit(
+        f"  {screen.bold('Verifying')} {len(records)} file(s) with ffprobe…"
+    )
+    screen.commit()
+
+    for path, expected, url, title, skipped in records:
+        problems, info = verify(path, expected, opts.audio, opts.full_verify)
+        total_size += info.get("size") or 0
+        name = os.path.basename(path)
+
+        if not problems:
+            good += 1
+
+            if skipped:
+                kept += 1
+
+            report_row(
+                screen,
+                "kept" if skipped else "ok",
+                "yellow" if skipped else "green",
+                describe(info),
+                name,
+            )
+            continue
+
+        report_row(screen, "FAIL", "red", "", name)
+        screen.commit("          " + screen.paint("dim", "; ".join(problems)))
+
+        if not url:
+            failures.append((path, problems))
+            continue
+
+        ok, fixed = repair_file(path, url, expected, opts, screen)
+
+        if ok:
+            repaired += 1
+            good += 1
+            total_size += (fixed.get("size") or 0) - (info.get("size") or 0)
+            report_row(screen, "fixed", "cyan", describe(fixed), name)
+        else:
+            failures.append((path, problems))
+
+    screen.commit()
+    show_result(
+        screen, opts, records, good, kept, repaired, failures,
+        total_size, time.monotonic() - started,
+    )
+
+    if failures:
+        return 1
+
+    if code != 0:
+        screen.commit(
+            "    " + screen.paint(
+                "yellow",
+                "yt-dlp reported errors for some entries; the files that "
+                "were downloaded are valid",
+            )
+        )
+        return 1
+
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# entry point
+
+
+def dry_run(opts):
+    """List what yt-dlp would download, in the same boxed style."""
+
+    command = [
+        "yt-dlp",
+        "--no-colors",
+        "--extractor-args", "youtube:player_client=default,web_embedded",
+        "--flat-playlist",
+        "--yes-playlist",
+        "--simulate",
+        "--print", "%(playlist_index)s\t%(id)s\t%(title)s",
+    ]
+
+    if not opts.no_cookies:
+        command += ["--cookies-from-browser", opts.cookies_from_browser]
+
+    command += opts.paths
+
+    if opts.verbose:
+        print(f"{PROG}: {shlex.join(command)}", file=sys.stderr)
+
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+    except OSError as error:
+        print(f"{PROG}: cannot run yt-dlp: {error}", file=sys.stderr)
+        return 2
+
+    screen = Screen()
+    rows = []
+
+    for line in result.stdout.splitlines():
+        fields = line.split("\t")
+
+        if len(fields) < 3:
+            continue
+
+        index, video_id, title = fields[0], fields[1], fields[2]
+        label = f"{index:>3}." if index.isdigit() else "   ·"
+        rows.append(f"{label} {video_id}  {title}")
+
+    screen.box(
+        rows or ["nothing found"],
+        title=f"Would download ({len(rows)})" if rows else "Would download",
+    )
+    screen.commit(
+        "    " + screen.paint("dim", "dry run - nothing was downloaded")
+    )
+
+    if result.returncode != 0:
+        lines = result.stderr.strip().splitlines()[-6:]
+        lines.insert(
+            0,
+            screen.paint("red", f"yt-dlp exited with {result.returncode}"),
+        )
+        screen.box(lines, title="error")
+
+    return result.returncode
+
+
+def parse_args(argv):
+    """Parse command-line arguments."""
+
+    parser = argparse.ArgumentParser(
+        prog=PROG,
+        description=(
+            "Download videos (up to 1080p) or music from YouTube with a "
+            "live progress display, then verify every file."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "THE DISPLAY:\n"
+            "  Boxed plan, then one line redrawn while downloading:\n"
+            "  elapsed time, title, a bar that covers whole files (byte\n"
+            "  counters never reset between the video and audio streams\n"
+            "  of a file, or between playlist items), speed and ETA. The\n"
+            "  timer keeps ticking through merges and conversions, and a\n"
+            "  boxed result closes the run with counts, size and the\n"
+            "  total time it took.\n"
+            "\n"
+            "FORMAT LADDER (video):\n"
+            "  1. H.264 video + AAC audio, merged into mp4 as a pure\n"
+            "     remux - no re-encoding, nothing lost\n"
+            "  2. any-codec separate video and audio streams\n"
+            "  3. best single file at the requested height\n"
+            "\n"
+            "examples:\n"
+            "  u_dlp 'https://youtu.be/ID'\n"
+            "  u_dlp -x 'https://youtu.be/ID'\n"
+            "  u_dlp 'https://youtube.com/playlist?list=...'\n"
+            "  u_dlp -P ~/Videos 'https://youtu.be/ID'\n"
+            "  u_dlp --height 720 'https://youtu.be/ID'\n"
+            "  u_dlp --subs en 'https://youtu.be/ID'\n"
+            "  u_dlp -x --quality 320 'https://youtu.be/ID'\n"
+            "  u_dlp -x --original 'https://youtu.be/ID'\n"
+            "  u_dlp -n 'https://youtube.com/playlist?list=...'\n"
+        ),
+    )
+
+    parser.add_argument(
+        "paths",
+        nargs="+",
+        metavar="URL",
+        help="video, song or playlist URLs",
+    )
+    parser.add_argument(
+        "-x", "--audio",
+        action="store_true",
+        help="download audio instead of video and convert it (mp3 by default)",
+    )
+    parser.add_argument(
+        "--audio-format",
+        default=DEFAULT_AUDIO_FORMAT,
+        metavar="FORMAT",
+        help="audio container to convert to: "
+        + ", ".join(AUDIO_FORMATS) + f" (default: {DEFAULT_AUDIO_FORMAT})",
+    )
+    parser.add_argument(
+        "--quality",
+        default=DEFAULT_QUALITY,
+        metavar="QUALITY",
+        help="audio quality: 0-9 variable bitrate (default: 0, best VBR) "
+        "or a bitrate like 320 for constant bitrate",
+    )
+    parser.add_argument(
+        "--original",
+        action="store_true",
+        help="keep the original audio codec instead of converting",
+    )
+    parser.add_argument(
+        "--no-thumbnail",
+        action="store_true",
+        help="do not embed cover art (audio only)",
+    )
+    parser.add_argument(
+        "--no-metadata",
+        action="store_true",
+        help="do not embed tags",
+    )
+    parser.add_argument(
+        "--height",
+        type=int,
+        default=DEFAULT_HEIGHT,
+        metavar="N",
+        help=f"maximum video height (default: {DEFAULT_HEIGHT})",
+    )
+    parser.add_argument(
+        "--subs",
+        default=None,
+        metavar="LANGS",
+        help="embed subtitles; LANGS is a yt-dlp subtitle language list "
+        "like en, de or 'en.*'",
+    )
+    parser.add_argument(
+        "-P", "--directory",
+        default=None,
+        metavar="DIR",
+        help="where to save files (default: ~/Videos for video, ~/Music "
+        "for audio, else the current directory)",
+    )
+    parser.add_argument(
+        "-o", "--output",
+        default=DEFAULT_TEMPLATE,
+        metavar="TEMPLATE",
+        help="yt-dlp output template (default: "
+        + DEFAULT_TEMPLATE.replace("%", "%%")
+        + ")",
+    )
+    parser.add_argument(
+        "-f", "--format",
+        default=None,
+        metavar="SELECTOR",
+        help="try this yt-dlp format selector first; fallbacks still apply",
+    )
+    parser.add_argument(
+        "--cookies-from-browser",
+        default="brave",
+        metavar="NAME",
+        help="browser to read cookies from (default: brave)",
+    )
+    parser.add_argument(
+        "--no-cookies",
+        action="store_true",
+        help="do not read cookies from a browser",
+    )
+    parser.add_argument(
+        "--fragments",
+        type=int,
+        default=DEFAULT_FRAGMENTS,
+        metavar="N",
+        help=f"concurrent fragments (default: {DEFAULT_FRAGMENTS})",
+    )
+    parser.add_argument(
+        "--retries",
+        type=int,
+        default=1,
+        metavar="N",
+        help="repair passes through the format ladder (default: 1)",
+    )
+    parser.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="skip verification and repair (not recommended)",
+    )
+    parser.add_argument(
+        "--full-verify",
+        action="store_true",
+        help="decode every file completely instead of just its start",
+    )
+    parser.add_argument(
+        "-n", "--dry-run",
+        action="store_true",
+        help="list what would be downloaded and download nothing",
+    )
+    parser.add_argument(
+        "-v", "--verbose",
+        action="store_true",
+        help="show the exact yt-dlp command",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"{PROG} {VERSION} (yt-dlp wrapper)",
+    )
+
+    args = parser.parse_args(argv)
+
+    if args.audio_format not in AUDIO_FORMATS:
+        parser.error(
+            "--audio-format must be one of: " + ", ".join(AUDIO_FORMATS)
+        )
+
+    quality = args.quality.strip()
+
+    if re.fullmatch(r"[0-9]", quality):
+        pass
+    elif re.fullmatch(r"[0-9]+k?", quality, re.IGNORECASE):
+        if not quality.lower().endswith("k"):
+            quality += "k"
+    else:
+        parser.error("--quality must be 0-9 or a bitrate like 320")
+
+    args.quality = quality
+
+    if args.audio:
+        if args.height != DEFAULT_HEIGHT:
+            parser.error("--height only applies to video downloads")
+
+        if args.subs:
+            parser.error("--subs only applies to video downloads")
+
+        if args.original and args.quality != DEFAULT_QUALITY:
+            parser.error("--quality only applies when converting, not with --original")
+
+        if args.original and args.audio_format != DEFAULT_AUDIO_FORMAT:
+            parser.error("--audio-format only applies when converting, not with --original")
+    else:
+        if args.original:
+            parser.error("--original only applies to audio downloads (-x)")
+
+        if args.quality != DEFAULT_QUALITY:
+            parser.error("--quality only applies to audio downloads (-x)")
+
+        if args.audio_format != DEFAULT_AUDIO_FORMAT:
+            parser.error("--audio-format only applies to audio downloads (-x)")
+
+        if args.no_thumbnail:
+            parser.error("--no-thumbnail only applies to audio downloads (-x)")
+
+    if args.height < 1:
+        parser.error("--height must be at least 1")
+
+    if args.fragments < 1:
+        parser.error("--fragments must be at least 1")
+
+    if args.retries < 1:
+        parser.error("--retries must be at least 1")
+
+    if args.dry_run and (
+        args.original or args.no_verify or args.full_verify
+    ):
+        parser.error("--dry-run cannot be combined with download options")
+
+    return args
+
+
+def guide():
+    """Print a quick-reference panel when the command gets no arguments."""
+
+    screen = Screen()
+    screen.box(
+        [
+            screen.bold("video up to 1080p, or music as mp3"),
+            screen.dim("verified downloads with a live timer"),
+        ],
+        title=f"{PROG} {VERSION}",
+    )
+    screen.commit()
+    screen.commit("    " + screen.bold("Common commands"))
+
+    rows = [
+        (f"{PROG} URL", "video, up to 1080p, mp4"),
+        (f"{PROG} -x URL", "music as mp3 V0 + cover art"),
+        (f"{PROG} -x --quality 320 URL", "mp3 at a fixed 320 kbit/s"),
+        (f"{PROG} -x --original URL", "keep the original audio codec"),
+        (f"{PROG} --height 720 URL", "a smaller video"),
+        (f"{PROG} --subs en URL", "embed English subtitles"),
+        (f"{PROG} -P DIR URL", "save somewhere else"),
+        (f"{PROG} -n URL", "show what would be downloaded"),
+        (f"{PROG} --help", "every option"),
+    ]
+
+    for command, note in rows:
+        screen.commit(f"      {command:<36}{screen.dim(note)}")
+
+    screen.commit()
+    screen.commit("    " + screen.dim("Ctrl+C stops cleanly; rerun to resume."))
+    return 0
+
+
+def main(argv=None):
+    """Run the downloader."""
+
+    argv = sys.argv[1:] if argv is None else argv
+
+    if not argv:
+        return guide()
+
+    opts = parse_args(argv)
+
+    required = ["yt-dlp"]
+
+    if not opts.no_verify:
+        required += ["ffprobe", "ffmpeg"]
+
+    for program in required:
+        if shutil.which(program) is None:
+            print(f"{PROG}: required program not found: {program}", file=sys.stderr)
+            return 2
+
+    opts.directory = os.path.abspath(
+        os.path.expanduser(opts.directory or default_directory(opts.audio))
+    )
+
+    if opts.dry_run:
+        return dry_run(opts)
+
+    try:
+        os.makedirs(opts.directory, exist_ok=True)
+    except OSError as error:
+        print(f"{PROG}: cannot create {opts.directory}: {error}", file=sys.stderr)
+        return 2
+
+    try:
+        return download(opts)
+    except KeyboardInterrupt:
+        screen = Screen()
+        screen.commit()
+        screen.commit(
+            "  " + screen.paint(
+                "yellow",
+                "interrupted - partial files are kept, rerun to resume",
+            )
+        )
+        return 130
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""
+compare-packages - Compare net NEW package count between two Arch packages
+
+Usage:
+  compare-packages <pkg1> <pkg2>
+
+Prioritizes net NEW package count (transitive deps), not disk usage.
+Works with repo packages and AUR packages from enabled repos.
+Uses pacman -S --print-format '%n' to simulate the transaction.
+"""
+import subprocess
+import sys
+import re
+
+W = 34
+
+def run(cmd):
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    return p.stdout, p.stderr
+
+def get_installed():
+    out, _ = run(['pacman', '-Qq'])
+    return set(x.strip() for x in out.splitlines() if x.strip())
+
+def get_tx(pkgspec):
+    out, err = run(['pacman', '-S', '--print-format', '%n', pkgspec])
+    res = set()
+    for line in (out + err).splitlines():
+        line = line.strip()
+        if not line or line.startswith('::') or line.startswith('error:'):
+            continue
+        if line.startswith(('http://', 'https://', 'file://')):
+            m = re.search(r'/([^/]+)-[0-9][^-]*-[0-9]+[^/]*\.pkg\.tar', line)
+            if m:
+                name = re.sub(r'-[0-9].*$', '', m.group(1))
+                res.add(name)
+            continue
+        if re.fullmatch(r'[a-z0-9@._+-]+', line):
+            res.add(line)
+    return res
+
+def trunc(s):
+    if len(s) <= W:
+        return s
+    return s[:W - 1] + '…'
+
+def main():
+    if len(sys.argv) != 3:
+        print("Usage: compare-packages <pkg1> <pkg2>")
+        sys.exit(1)
+
+    p1, p2 = sys.argv[1], sys.argv[2]
+    installed = get_installed()
+    t1 = get_tx(p1)
+    t2 = get_tx(p2)
+
+    if not t1 or not t2:
+        print("Failed to resolve one or both packages.")
+        print("Try passing the full name (e.g chaotic-aur/qimgv-git) or check if it exists.")
+        sys.exit(1)
+
+    new1 = sorted(t1 - installed)
+    new2 = sorted(t2 - installed)
+    reuse1 = t1 & installed
+    reuse2 = t2 & installed
+    common = sorted(set(new1) & set(new2))
+    only1 = sorted(set(new1) - set(new2))
+    only2 = sorted(set(new2) - set(new1))
+
+    top = f"╭{'─' * (W + 2)}┬{'─' * (W + 2)}╮"
+    head = f"├{'─' * (W + 2)}┼{'─' * (W + 2)}┤"
+    sep = f"├{'─' * (W + 2)}┼{'─' * (W + 2)}┤"
+    bot = f"╰{'─' * (W + 2)}┴{'─' * (W + 2)}╯"
+
+    print(top)
+    print(f"│ {trunc(p1):<{W}} │ {trunc(p2):<{W}} │")
+    print(head)
+    print(f"│ {'NEW (' + str(len(new1)) + ')':<{W}} │ {'NEW (' + str(len(new2)) + ')':<{W}} │")
+    print(sep)
+
+    m = max(len(new1), len(new2))
+    if m == 0:
+        print(f"│ {'(none)':<{W}} │ {'(none)':<{W}} │")
+        print(sep)
+    else:
+        for i in range(m):
+            l = new1[i] if i < len(new1) else ""
+            r = new2[i] if i < len(new2) else ""
+            print(f"│ {trunc(l):<{W}} │ {trunc(r):<{W}} │")
+        print(sep)
+
+    print(f"│ {'TOTAL NEW: ' + str(len(new1)) + '   REUSED: ' + str(len(reuse1)):<{W}} │ {'TOTAL NEW: ' + str(len(new2)) + '   REUSED: ' + str(len(reuse2)):<{W}} │")
+    print(head)
+
+    diff = len(new2) - len(new1)
+    if diff < 0:
+        print(f"│ {'WINNER: ' + p2 + '  (-' + str(abs(diff)) + ' new)':<{W}} │ {'':<{W}} │")
+    elif diff > 0:
+        print(f"│ {'WINNER: ' + p1 + '  (-' + str(diff) + ' new)':<{W}} │ {'':<{W}} │")
+    else:
+        print(f"│ {'TIE  (same net NEW)':<{W}} │ {'':<{W}} │")
+    print(bot)
+
+    if common:
+        print(f"\nSHARED NEW ({len(common)}):")
+        for x in common:
+            print(f"  ~ {x}")
+    if only1:
+        print(f"\nONLY {p1} ({len(only1)}):")
+        for x in only1:
+            print(f"  - {x}")
+    if only2:
+        print(f"\nONLY {p2} ({len(only2)}):")
+        for x in only2:
+            print(f"  + {x}")
+
+if __name__ == '__main__':
+    main()

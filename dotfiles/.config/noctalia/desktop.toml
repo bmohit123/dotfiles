@@ -1,0 +1,53 @@
+[desktop_widgets]
+
+enabled        = true
+schema_version = 2
+widget_order   = ["modernclock_main", "lyrics_main"]
+
+
+[desktop_widgets.grid]
+cell_size       = 24
+major_interval = 4
+visible         = true
+
+[desktop_widgets.widget.modernclock_main]
+type             = "styrish/modernclock:clock"
+output           = "eDP-1"
+cx               = 425
+cy               = 231.5625
+box_width        = 624.0
+box_height       = 160.0
+rotation         = 0.0
+flip_x           = false
+flip_y           = false
+placement_width  = 1599.0
+placement_height = 899.0
+
+[desktop_widgets.widget.modernclock_main.settings]
+background         = true
+background_opacity = 0.2         
+background_padding = 5
+background_radius  = 32
+
+[desktop_widgets.widget.lyrics_main]
+type             = "noctalia/lyrics:desktop"
+output           = "eDP-1"
+cx               = 800.0
+cy               = 760.0
+box_width        = 700.0
+box_height       = 140.0
+rotation         = 0.0
+flip_x           = false
+flip_y           = false
+placement_width  = 1599.0
+placement_height = 899.0
+
+[desktop_widgets.widget.lyrics_main.settings]
+line_count        = 3
+font_size         = 22
+width             = 640
+color             = "on_surface_variant"
+active_color      = "primary"
+shadow            = true
+hide_when_no_media = false
+hide_when_idle     = false

@@ -1,0 +1,123 @@
+# layout.toml - windows: how they tile, how they look, which rules apply.
+# Edit this file for: tiling mode, gaps, sizes, blur, title/tab bar, and any
+# per-window or per-layer rule.
+#
+# CONVENTION: lines starting with "#~ " are experiments. Delete the "#~ " to
+# switch one on, then `umbriel msg config-reload`. List them all:
+#   grep -n '^#~' ~/.config/umbriel/*.toml
+# Experiments are keys that are not set yet; for values already set, edit the
+# line (comments list alternatives).
+#
+# Reference: https://docs.noctalia.dev/umbriel/layout/  .../appearance/
+# Your Umbriel is 0.1.0 (58e90ad). The docs follow the newest code and name some
+# things differently: they say width_presets / default_width_fraction /
+# window-cycle-width, your build accepts extent_presets /
+# default_extent_fraction / window-cycle-primary-extent. Yours load fine, so
+# nothing was renamed. After a future Umbriel update, if the diagnostics panel
+# complains about them, rename them in this file and in keybinds.toml.
+#
+# History
+#   - Merged the old layout.toml, appearance.toml and rules.toml. Blur and
+#     title bars are window look, and the rules decide placement, floating and
+#     blur per window, so they belong next to the tiling settings.
+#   - Colours are not here. They come from the generated noctalia.toml.
+#   - The scratchpad border rule lives here because noctalia.toml is rewritten
+#     on every theme change. The current noctalia.toml still holds an identical
+#     copy; harmless, it disappears when the template is regenerated.
+
+# ---- Tiling -----------------------------------------------------------------
+[layout]
+mode           = "scrolling"      # scrolling | dwindle | master
+gap            = 3              # px, 0 to 500
+extent_presets = [0.3, 0.5, 0.9]    # sizes Mod+R cycles through
+
+[layout.scrolling]
+default_extent_fraction = 0.9
+#~ center_underfull_strip = true
+
+[overview]
+zoom = 0.3
+workspace_wallpaper = true
+# ---- Look -------------------------------------------------------------------
+[appearance]
+prefer_no_csd      = true     # ask apps to drop their own title bars
+#~ border_width       = 2        # 0 to 100
+#~ outer_border_width = 0        # 0 to 100
+corner_radius      = 10       # 0 to 100, 0 = square
+#~ drag_opacity       = 0.75     # window opacity while dragging
+
+[appearance.blur]
+radius = 3                      # 0 to 100
+#~ enabled    = true
+#~ optimized  = true
+#~ passes     = 3               # 0 to 8
+#~ noise      = 0.02
+#~ brightness = 0.9
+#~ contrast   = 0.9
+#~ saturation = 1.1
+
+[appearance.title_bar]
+mode = "on"
+
+[appearance.tab_bar]
+max_tabs = 6
+
+# ---- Window rules -----------------------------------------------------------
+# ORDER MATTERS: matching rules combine in file order. The first rule is the
+# catch-all that blurs everything; specific rules must stay after it.
+[[window_rule]]
+blur = true
+
+
+[[window_rule]]                          # Noctalia settings window
+match.app_id = "^dev.noctalia.Noctalia$"
+default_floating = true
+default_floating_size_px = { width = 1020, height = 900 }
+
+[[window_rule]]                          # Noctalia share picker
+match.app_id = "^dev.noctalia.UmbrielSharePicker$"
+default_floating = true
+default_floating_size_px = { width = 800, height = 600 }
+
+[[window_rule]]                          # Brave Messenger call: always float, never tile
+match.app_id = "^brave-browser$"
+match.title = "^Messenger call - Brave$"
+default_floating = true
+
+[[window_rule]]
+match.title = "^(Picture-in-Picture|Picture in picture)$"
+default_floating = true
+default_maximize = false
+default_position = { x = 20, y = 20, anchor = "bottom_right" }
+
+[[window_rule]]                          # Noctalia notification toasts
+match.title = "^notificationtoasts_.+_desktop"
+default_position = { x = 0, y = 0, anchor = "bottom_right" }
+default_focused = false
+default_pinned = true
+
+[[window_rule]]                          # lets virt-manager receive its own shortcuts
+match.app_id = "^virt-manager$"
+allow_shortcuts_inhibit = false
+
+[[window_rule]]                          # green border marks scratchpad windows
+match.is_scratchpad = true
+border_color_focused = "#9ece6aFF"
+border_color_unfocused = "#41503aFF"
+
+# Find an app's id with: umbriel windows --json
+[[window_rule]]                       # example: mpv always floats
+match.app_id = "^mpv$"
+default_floating = true
+
+# ---- Layer rules (Noctalia surfaces) ----------------------------------------
+# Layer blur is off by default in Umbriel. Inspect live names with: umbriel layers
+[[layer_rule]]
+match.namespace = "^noctalia-(bar-[^\"]+|notification|dock|panel|attached-panel|osd|desktop-widget-[^\"]*)$"
+blur = true
+blur_ignore_alpha = 0.5       # skip blurring pixels more transparent than this
+blur_popups = true
+
+[[layer_rule]]
+match.namespace = "^noctalia-(notification|dock|panel|attached-panel|osd)$"
+blur_optimized = false

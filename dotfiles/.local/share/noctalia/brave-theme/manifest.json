@@ -1,0 +1,148 @@
+{
+  "manifest_version": 3,
+  "name": "Noctalia",
+  "version": "1.20261225.040534",
+  "description": "Noctalia palette theme for Brave / Chromium chrome UI",
+  "theme": {
+    "images": {
+      "theme_frame": "images/theme_frame.png",
+      "theme_frame_inactive": "images/theme_frame_inactive.png",
+      "theme_frame_incognito": "images/theme_frame_incognito.png",
+      "theme_toolbar": "images/theme_toolbar.png",
+      "theme_ntp_background": "images/theme_ntp_background.png",
+      "theme_tab_background": "images/theme_tab_background.png"
+    },
+    "colors": {
+      "frame": [
+        36,
+        40,
+        59
+      ],
+      "frame_inactive": [
+        28,
+        31,
+        46
+      ],
+      "frame_incognito": [
+        28,
+        31,
+        46
+      ],
+      "frame_incognito_inactive": [
+        36,
+        40,
+        59
+      ],
+      "toolbar": [
+        31,
+        35,
+        53
+      ],
+      "toolbar_text": [
+        192,
+        202,
+        245
+      ],
+      "toolbar_button_icon": [
+        192,
+        202,
+        245
+      ],
+      "tab_text": [
+        192,
+        202,
+        245
+      ],
+      "tab_background_text": [
+        120,
+        124,
+        153
+      ],
+      "tab_background_text_inactive": [
+        120,
+        124,
+        153
+      ],
+      "tab_background_text_incognito": [
+        192,
+        202,
+        245
+      ],
+      "tab_background_text_incognito_inactive": [
+        120,
+        124,
+        153
+      ],
+      "bookmark_text": [
+        192,
+        202,
+        245
+      ],
+      "background_tab": [
+        36,
+        40,
+        59
+      ],
+      "background_tab_inactive": [
+        28,
+        31,
+        46
+      ],
+      "background_tab_incognito": [
+        28,
+        31,
+        46
+      ],
+      "background_tab_incognito_inactive": [
+        36,
+        40,
+        59
+      ],
+      "button_background": [
+        36,
+        40,
+        59
+      ],
+      "omnibox_background": [
+        39,
+        44,
+        66
+      ],
+      "omnibox_text": [
+        192,
+        202,
+        245
+      ],
+      "ntp_background": [
+        36,
+        40,
+        59
+      ],
+      "ntp_text": [
+        192,
+        202,
+        245
+      ],
+      "ntp_link": [
+        122,
+        162,
+        247
+      ],
+      "ntp_header": [
+        31,
+        35,
+        53
+      ],
+      "ntp_section": [
+        31,
+        35,
+        53
+      ]
+    },
+    "properties": {
+      "ntp_background_alignment": "top",
+      "ntp_background_repeat": "no-repeat",
+      "ntp_logo_alternate": 1
+    }
+  }
+}

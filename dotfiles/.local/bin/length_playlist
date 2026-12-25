@@ -1,0 +1,391 @@
+#!/usr/bin/env python3
+
+"""
+length_playlist - calculate the total duration of audio/video files.
+
+USAGE
+-----
+    length_playlist                    # current directory
+    length_playlist ~/Videos           # a directory
+    length_playlist *.mp3 *.mp4        # specific files
+    length_playlist -R ~/Courses       # include sub-folders
+    length_playlist -R --group ~/Courses
+    length_playlist -R --json ~/Courses
+    length_playlist -R -q ~/Courses    # totals only
+    length_playlist --sort duration .  # longest first
+    length_playlist --sort name .      # alphabetical by path
+
+OPTIONS
+-------
+    -R, --recursive       descend into sub-folders
+    -g, --group           add a separate total for each folder
+    --sort MODE           name | duration (default: name)
+    -q, --quiet           print only the totals, not every file
+    --json                print machine-readable JSON
+
+SORT MODES (--sort)
+-------------------
+name
+    Case-insensitive alphabetical order by file path. This is the default
+    and keeps the report predictable.
+
+duration
+    Longest file first. Useful for finding the biggest videos or checking
+    which lectures take the most time.
+
+OUTPUT
+------
+The default report prints every file, its duration, and the grand total.
+--group adds a per-folder summary.
+--quiet removes the per-file list and prints only the totals.
+--json prints structured JSON instead of the normal report.
+--recursive includes files in sub-folders; without it only the top level
+of each directory is scanned.
+
+Requires ffprobe (provided by FFmpeg). It reads .mp3, .mp4, .mkv, .flac,
+.wav, and any other format ffprobe supports.
+
+EXIT STATUS
+-----------
+    0   At least one file was measured.
+    1   No files were found, or every file failed.
+    2   Usage error, or ffprobe is missing.
+    130 Interrupted by the user.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+
+
+RULER_WIDTH = 60
+
+
+class ProbeError(RuntimeError):
+    """Raised when a file's duration cannot be determined."""
+
+
+def find_executable(name):
+    """Return the full path of an executable found in PATH, or None."""
+
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        candidate = os.path.join(directory, name)
+
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+
+    return None
+
+
+def get_duration(path):
+    """Return the duration of a media file in seconds.
+
+    Raises ProbeError if ffprobe cannot read the file.
+    """
+
+    command = [
+        "ffprobe",
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        path,
+    ]
+
+    try:
+        result = subprocess.run(command, capture_output=True, text=True)
+
+    except OSError as error:
+        raise ProbeError(str(error)) from error
+
+    if result.returncode != 0:
+        message = result.stderr.strip() or "ffprobe could not read the file"
+        raise ProbeError(message)
+
+    value = result.stdout.strip()
+
+    if not value or value.lower() in {"n/a", "nan"}:
+        raise ProbeError("ffprobe reported no duration")
+
+    try:
+        return float(value)
+
+    except ValueError as error:
+        raise ProbeError(f"unreadable duration: {value!r}") from error
+
+
+def format_time(seconds):
+    """Convert seconds into HH:MM:SS format."""
+
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, secs = divmod(remainder, 60)
+
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def format_hours(seconds):
+    """Convert seconds into a decimal hour figure."""
+
+    return f"{seconds / 3600:.2f}"
+
+
+def collect_files(paths, recursive):
+    """Resolve the user's input into a sorted list of unique files."""
+
+    if not paths:
+        paths = ["."]
+
+    collected = {}
+
+    for item in paths:
+        path = os.path.expanduser(item)
+
+        if os.path.isfile(path):
+            candidates = [path]
+
+        elif os.path.isdir(path):
+            if recursive:
+                candidates = []
+                for root, dirs, files in os.walk(path):
+                    dirs.sort()
+                    for name in sorted(files):
+                        candidates.append(os.path.join(root, name))
+            else:
+                with os.scandir(path) as entries:
+                    candidates = [entry.path for entry in entries if entry.is_file()]
+
+        else:
+            print(f"Warning: not found: {item}", file=sys.stderr)
+            continue
+
+        for candidate in candidates:
+            key = os.path.realpath(candidate)
+            collected.setdefault(key, candidate)
+
+    return sorted(collected.values(), key=str.casefold)
+
+
+def folder_label(path):
+    """Return the folder a file belongs to, for grouping."""
+
+    return os.path.dirname(path) or "."
+
+
+def summarize_by_folder(entries):
+    """Group entries by folder, returning (folder, count, seconds) tuples."""
+
+    totals = {}
+
+    for path, duration in entries:
+        label = folder_label(path)
+        count, seconds = totals.get(label, (0, 0.0))
+        totals[label] = (count + 1, seconds + duration)
+
+    return [
+        (label, values[0], values[1])
+        for label, values in sorted(totals.items())
+    ]
+
+
+def parse_args(argv):
+    """Parse command-line arguments."""
+
+    parser = argparse.ArgumentParser(
+        prog="length_playlist",
+        description="Calculate the total duration of audio/video files using ffprobe.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "SORT MODES (--sort):\n"
+            "  name      case-insensitive alphabetical order by path (default)\n"
+            "  duration  longest file first\n"
+            "\n"
+            "OUTPUT:\n"
+            "  default   every file, its duration, and the grand total\n"
+            "  --group   add a separate total for each folder\n"
+            "  --quiet   print only the totals, not every file\n"
+            "  --json    print structured JSON instead of the normal report\n"
+            "\n"
+            "examples:\n"
+            "  length_playlist\n"
+            "  length_playlist -R ~/Courses\n"
+            "  length_playlist -R --group ~/Courses\n"
+            "  length_playlist --sort duration *.mkv\n"
+            "  length_playlist --sort name ~/Music\n"
+        ),
+    )
+
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        metavar="PATH",
+        help="files or directories to inspect (default: the current directory)",
+    )
+    parser.add_argument(
+        "-R", "--recursive",
+        action="store_true",
+        help="descend into sub-folders",
+    )
+    parser.add_argument(
+        "-g", "--group",
+        action="store_true",
+        help="add a separate total for each folder",
+    )
+    parser.add_argument(
+        "--sort",
+        choices=("name", "duration"),
+        default="name",
+        help="order of the file listing; see SORT MODES below (default: name)",
+    )
+    parser.add_argument(
+        "-q", "--quiet",
+        action="store_true",
+        help="print only the totals, not every file",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print machine-readable JSON instead of the normal report",
+    )
+
+    return parser.parse_args(argv)
+
+
+def build_report(entries, failures, grouped):
+    """Build the dictionary used for JSON output."""
+
+    total = sum(duration for _, duration in entries)
+
+    report = {
+        "files": [
+            {
+                "path": path,
+                "duration": round(duration, 3),
+                "duration_hms": format_time(duration),
+            }
+            for path, duration in entries
+        ],
+        "failed": list(failures),
+        "totals": {
+            "media_files": len(entries),
+            "failed": len(failures),
+            "duration": round(total, 3),
+            "duration_hms": format_time(total),
+            "hours": round(total / 3600, 2),
+        },
+    }
+
+    if grouped:
+        report["folders"] = [
+            {
+                "folder": label,
+                "files": count,
+                "duration": round(seconds, 3),
+                "duration_hms": format_time(seconds),
+                "hours": round(seconds / 3600, 2),
+            }
+            for label, count, seconds in summarize_by_folder(entries)
+        ]
+
+    return report
+
+
+def print_report(entries, failures, grouped, quiet):
+    """Print the human-readable report."""
+
+    total = sum(duration for _, duration in entries)
+
+    if not quiet and entries:
+        width = min(max(len(path) for path, _ in entries), 80)
+
+        for path, duration in entries:
+            print(f"{path:<{width}}  {format_time(duration)}")
+
+        print()
+
+    if grouped and entries:
+        folders = summarize_by_folder(entries)
+
+        print(f"Per folder ({len(folders)}):")
+
+        label_width = min(max(len(label) for label, _, _ in folders), 80)
+
+        for label, count, seconds in folders:
+            noun = "file" if count == 1 else "files"
+            print(
+                f"  {count:>5} {noun}  "
+                f"{format_time(seconds)}  "
+                f"{format_hours(seconds):>7} h  "
+                f"{label:<{label_width}}"
+            )
+
+        print()
+
+    print("=" * RULER_WIDTH)
+    print(f"Media files : {len(entries)}")
+    print(f"Failed      : {len(failures)}")
+    print(f"Total time  : {format_time(total)}")
+    print(f"Total hours : {format_hours(total)}")
+    print("=" * RULER_WIDTH)
+
+
+def main(argv=None):
+    """Run the media-duration calculation."""
+
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+
+    if find_executable("ffprobe") is None:
+        print(
+            "Error: ffprobe was not found. Install FFmpeg "
+            "(e.g. 'sudo pacman -S ffmpeg').",
+            file=sys.stderr,
+        )
+        return 2
+
+    files = collect_files(args.paths, args.recursive)
+
+    if not files:
+        print("No files found.", file=sys.stderr)
+        return 1
+
+    entries = []
+    failures = []
+
+    for path in files:
+        try:
+            duration = get_duration(path)
+
+        except ProbeError as error:
+            print(f"Could not read: {path} ({error})", file=sys.stderr)
+            failures.append(path)
+            continue
+
+        entries.append((path, duration))
+
+    if args.sort == "duration":
+        entries.sort(key=lambda entry: entry[1], reverse=True)
+
+    if args.json:
+        import json
+
+        print(json.dumps(build_report(entries, failures, args.group), indent=2))
+
+    else:
+        if not args.quiet:
+            noun = "file" if len(files) == 1 else "files"
+            print(f"Found {len(files)} {noun}:\n")
+
+        print_report(entries, failures, args.group, args.quiet)
+
+    return 0 if entries else 1
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        raise SystemExit(130)

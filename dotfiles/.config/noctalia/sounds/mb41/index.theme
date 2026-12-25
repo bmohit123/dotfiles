@@ -1,0 +1,8 @@
+[Sound Theme]
+Name=mb41
+Comment=My custom shell sounds
+Inherits=freedesktop
+Directories=stereo
+
+[stereo]
+OutputProfile=stereo

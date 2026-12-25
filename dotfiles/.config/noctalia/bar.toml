@@ -1,0 +1,366 @@
+# bar.toml - everything about the bar: plugins, layout, widgets.
+# Edit this file for any bar change and nothing else.
+#
+# CONVENTION: lines starting with "#~ " are experiments. Delete the "#~ " to
+# switch one on, run `noctalia msg config-reload`, look at the bar. Put "#~ "
+# back to switch it off. List them all:  grep -n '^#~' ~/.config/noctalia/*.toml
+# Every experiment is a key that is NOT set yet, so enabling one never creates
+# a duplicate. To change a value that is already set, edit that line (the
+# comment next to it lists alternatives).
+#
+# Reference (checked v5.4.x): https://docs.noctalia.dev/noctalia/v5.4.0/bar/
+#   widget options: .../bar/widgets/<type>/    plugins: .../plugins/
+# Unknown key or wrong value? `noctalia config validate` says which.
+# See the effective value of any option: noctalia msg config-get bar.Panel.thickness
+#
+# Why edits here stick: Noctalia merges every *.toml in this folder, then
+# ~/.local/state/noctalia/settings.toml on top, and the state file wins.
+# scripts/start-noctalia.sh deletes the bar, widget and plugin tables from it at
+# each login. A bar change made in the Settings UI therefore lasts until the
+# next login only. Make it here.
+#
+# HOW THIS FILE IS ORGANIZED (top to bottom = left to right on the bar):
+#   1. Plugins        which plugins are on, and where your own live
+#   2. Bar frame      size, position, opacity, blur, capsule experiments
+#   3. Layout         which widget sits in start / center / end
+#   4. Widgets        START side -> CENTER -> END side, each one followed by
+#                     its own plugin settings, so one edit = one place
+#   5. Not placed     widgets that are defined but switched off
+#
+# Values below were synced from the Settings UI state file (GUI) on 2026-11-09.
+# Things the GUI had that are NOT bar settings (audio, theme, lockscreen,
+# wallpaper...) are not here on purpose; they belong in their own toml files.
+
+
+# =============================================================================
+# 1. PLUGINS
+# =============================================================================
+[plugins]
+enabled = [
+  "dotnetrob/cat",
+  "mb41/umbriel-companion",     # bar symbol for layout/submap, plus the layout panel
+  "noctalia/timer",           # countdown timer: bar widget, panel, desktop widget
+  "mb41/clock-overlay",         # clock drawn as a layer over the wave, not a bar widget
+  "noctalia/wallpaper_depth",
+  "styrish/modernclock",
+  # "noctalia/screen_recorder", # needs gpu-screen-recorder and slurp installed
+  #~ "noctalia/notes",
+  #~ "noctalia/world_clock",
+  #~ "noctalia/kaomoji",
+]
+auto_update = "none"            # "all" | "official" | "none"
+# Plugin manifests are re-read by `noctalia msg config-reload` in this build.
+
+# Your own plugins. A path source is read-only to Noctalia (no git, no updates).
+# Verify it loaded: noctalia msg plugins list   (your plugins should say [mine])
+[[plugins.source]]
+name     = "mine"
+kind     = "path"
+location = "~/.config/noctalia/plugins"
+enabled  = true
+
+
+# Modern Clock desktop widget (plugin-wide text settings).
+[plugin_settings."styrish/modernclock"]
+day_font_size = 77
+
+# =============================================================================
+# 2. BAR FRAME (the bar itself: size, position, look)
+# =============================================================================
+[bar]
+order = ["Panel"]
+
+[bar.Panel]
+# --- size and position ---
+thickness          = 30       # px. GUI value is 30. Try 26 or 34.
+scale              = 1.20
+position                   = "top"        # top | bottom | left | right
+margin_ends        = 0          # inset from each end of the bar; try 100 for a floating strip
+#~ margin_edge                = 0            # >0 floats the bar away from the screen edge
+#~ concave_edge_corners       = true         # needs margin_edge = 0
+#~ padding                    = 14
+#~ widget_spacing             = 6
+#~ radius                     = 12
+
+# --- look ---
+background_opacity = 0.5        # 0 = transparent, 1 = solid
+compositor_blur    = true       # needs the layer rule in umbriel/layout.toml
+font_family                 = "JetBrainsMono NF"           # empty = shell font
+#~ border                     = "outline"    # palette role or #RRGGBB
+#~ border_width               = 0.0
+#~ hover_highlight            = true
+#~ shadow                     = true
+#~ contact_shadow             = false
+#~ attach_panels              = true
+#~ panel_overlap              = 1
+
+# --- behaviour ---
+auto_hide                  = false        # slide out when the pointer leaves
+auto_hide_delay_ms         = 0
+smart_auto_hide            = false        # show only when the workspace is empty
+#~ show_on_workspace_switch   = false         # with auto_hide: peek on workspace change
+reserve_space              = true         # false: bar overlays windows instead of pushing them
+layer                      = "top"        # top | overlay (overlay = above fullscreen apps)
+#~ click_through              = false        # pointer passes through non-interactive parts
+
+# Experiments: capsules (the rounded plates behind widgets)
+#~ capsule                    = false        # true = every widget gets one
+#~ capsule_fill               = "surface_variant"
+#~ capsule_foreground         = "on_surface"
+#~ capsule_thickness          = 0.76         # fraction of the bar thickness
+#~ capsule_radius             = 8.0
+#~ capsule_opacity            = 1.0
+#~ capsule_border             = "outline"
+#~ capsule_border_width       = 1.0
+
+# Different bar on one monitor: only the fields you list are overridden.
+#~ [bar.Panel.monitor.laptop]
+#~ match     = "eDP-1"           # connector name or part of the description
+#~ thickness = 34
+
+
+# =============================================================================
+# 3. LAYOUT (what goes where; the widgets themselves are defined in section 4)
+# =============================================================================
+# A widget name must appear in start, center or end AND have a [widget.NAME]
+# table below. Built-in types with no options (battery, session...) can skip the table.
+# (These keys still belong to the [bar.Panel] table opened in section 2; do not
+# add a second [bar.Panel] header, TOML forbids defining a table twice.)
+start = [
+  "launcher",
+  "group:wallpaper-timer-cat",       # must match the id of [[bar.Panel.capsule_group]] below
+  "spacer_3",
+  "workspaces",
+  "spacer_2",
+  "mode_indicator",
+  "active_window",
+]
+
+center = ["wave"]
+
+end = [
+  "privacy",
+  "media",
+  "tray",
+  "notifications",
+  "clipboard",
+  "network",
+  "bluetooth",
+  "volume",
+  "brightness",
+  "battery",
+  "session",
+  # Defined below, not placed. Add the name here to show it:
+  #~ "screenshot",     # also enable [widget.screenshot] in section 5
+  #~ "control-center",
+]
+
+# One shared capsule around the wallpaper, timer ("bar") and cat.
+# Values synced from the GUI (the GUI called the group "wallpaper-cat").
+[[bar.Panel.capsule_group]]
+id                  = "wallpaper-timer-cat"                 # same id the GUI used; "group:<id>" in `start` must match it exactly
+members             = ["wallpaper","timer" , "cat"]     # left to right. Names must match [widget.NAME] tables ("bar" = the timer)
+enabled             = true
+fill                = "surface_container"
+opacity             = 1.0
+border_width        = 1.0
+padding             = 6.0
+accordion           = false       # true = collapses until hovered
+accordion_direction = "end"
+
+
+# =============================================================================
+# 4. WIDGETS, in layout order (START side)
+# =============================================================================
+[widget.launcher]
+type    = "launcher"
+capsule = true
+# custom_label = "" 
+custom_label = "" 
+show_glyph = false
+glyph   = "sum"
+
+[widget.wallpaper]
+type  = "wallpaper"
+glyph = "noctalia"
+
+[widget.cat]
+type = "dotnetrob/cat:cat"      # plugin widgets: "<author>/<plugin>:<entry>"
+#~ cat_size          = 24       # 12 to 48
+#~ show_cpu_percent  = false
+#~ walk_threshold    = 15       # CPU % where the cat starts walking
+#~ run_threshold     = 60       # CPU % where it runs
+#~ poll_interval     = 2        # seconds, 1 to 10
+#~ cat_color_mode    = "theme"  # theme | custom
+#~ cat_color         = "#E8A24C" # used when cat_color_mode = "custom"
+
+# The timer in the capsule group. This table was MISSING before: the group
+# listed a timer but no widget table defined it. Named "bar" like in the GUI,
+# because the group's members must match these table names exactly.
+[widget.timer]
+type                    = "noctalia/timer:bar"
+show_idle_on_horizontal = false   # hide the widget while no timer is running
+
+[plugin_settings."noctalia/timer"]
+panel_open_near_click = false
+panel_placement = "floating"
+
+[widget.spacer_3]
+type = "spacer"
+
+[widget.workspaces]
+type               = "workspaces"
+empty_color        = "primary_container"
+occupied_color     = "tertiary"
+inactive_pill_size = 0.6
+pill_scale         = 0.9
+scroll_repeat      = "steps"
+
+[widget.spacer_2]
+type = "spacer"
+
+[widget.mode_indicator]         # click: layout panel. scroll: cycle layout.
+type = "mb41/umbriel-companion:bar"
+# Defaults come from the plugin's plugin.toml; override them here:
+scroll_cycles_layout = true
+font_size            = 16      # 10 to 20
+font_weight          = "bold"
+color                = "primary"
+label_prefix         = "["    # GUI uses a space inside the brackets: "[ " and " ]"
+label_suffix         = "]"
+scratchpad_label     = "⬚"
+layout_labels       = { scrolling = "⇆", dwindle = "◲", master = "▤", stacking = " " }
+
+
+[plugin_settings."mb41/umbriel-companion"]
+panel_position = "auto"
+
+[widget.active_window]
+type       = "active_window"
+display    = "icon_only"
+font_scale = 0.97
+
+
+# --- CENTER ---
+[widget.wave]
+type           = "audio_visualizer"
+anchor         = true
+capsule        = false
+width          = 150            # clock-overlay is sized to match this
+bands          = 100            # from the GUI. More bands = finer wave
+reversed       = true           # from the GUI
+color_1        = "primary"
+color_2        = "secondary"
+interactive    = true
+show_wave      = false          # GUI value. true = draw the wave line
+show_when_idle = false          # hidden while nothing plays
+
+# The clock is drawn over the wave by this plugin, so its options sit here.
+# The defaults live in its plugin.toml; set them here instead of editing the plugin.
+# Time format examples: {:%H:%M}  {:%I:%M %p}
+[plugin_settings."mb41/clock-overlay"]
+time_format          = "{:%I:%M:%S %p}"
+font_size            =  15
+font_family          = "JetBrainsMonoNL"   # GUI value (no ligatures). Other: "JetBrainsMono NF". The plugin default "JetBrain mono" looks like a typo; check: fc-list | grep -i jetbrains
+font_weight          = "bold"             # thin extralight light normal medium semibold bold extrabold heavy
+color                = "on_surface"       # palette role or "#rrggbb"
+align                = "center"
+justify              = "center"
+update_interval_ms   = 250
+restack_delay_seconds = 3                 # how long after login the clock is raised above the bar
+
+
+
+
+[plugin_settings."nightwatch75/file-search"]
+search_folder      = ""        # empty = $HOME; set e.g. "~/Projects" to narrow it
+show_hidden        = true      # include dotfiles like ~/.config
+exclude_dirs       = ".git, node_modules, .cache, .venv, target, __pycache__, *.u"
+max_results        = 60        # 10 to 200
+history_size       = 15        # recent searches when the box is empty (0 = off)
+space_enabled      = true      # the disk-usage tab
+space_skip_network = true
+space_skip_external = true
+# add these two lines inside the same [plugin_settings."nightwatch75/file-search"] table
+panel_placement       = "floating"   # or "attached"
+panel_open_near_click = false
+
+
+
+# --- END side ---
+[widget.privacy]
+type          = "privacy"
+hide_inactive = true
+
+[widget.media]
+type               = "media"
+hide_when_no_media = true
+album_art_only     = true
+art_size           = 20
+rotate_album_art   = true
+
+[widget.tray]
+type  = "tray"
+scale = 0.95
+
+[widget.network]
+type       = "network"
+scale      = 1.2
+show_label = false
+
+[widget.bluetooth]
+type  = "bluetooth"
+scale = 1.2
+
+[widget.bluetooth.actions]      # mouse gestures on a widget
+middle = "bluetooth-toggle"
+right = "settings-open-widget"
+
+[widget.volume]
+type          = "volume"
+scroll_repeat = "steps"
+
+[widget.brightness]
+type          = "brightness"
+scroll_repeat = "steps"
+
+
+
+
+
+
+
+
+
+
+[widget.file_search]
+type    = "nightwatch75/file-search:file-search"
+capsule = true               # same rounded plate your launcher uses
+glyph   = "folder-search"    # bar icon; default is "search"
+
+
+
+
+
+
+
+
+# =============================================================================
+# 5. DEFINED BUT NOT PLACED (see the commented names in `end`)
+# =============================================================================
+[widget.control-center]
+type  = "control-center"
+glyph = "navigation-filled"
+
+# Built-in screenshot button: left click = region capture, right click = menu.
+# Options: https://docs.noctalia.dev/noctalia/v5.4.0/bar/widgets/screenshot/
+# To use it: also enable the "screenshot" name in `end` (section 3).
+# [widget.screenshot]
+# type  = "screenshot"
+# glyph = "screenshot"
+#~ [widget.screenshot.actions]
+#~ left = "screenshot-fullscreen"   # default is "screenshot-region"
+
+# A built-in clock widget exists (type = "clock"). It cannot overlap the wave,
+# which is why clock-overlay exists. To try it: add a [widget.clock] table with
+# type = "clock" and put "clock" in a layout list.

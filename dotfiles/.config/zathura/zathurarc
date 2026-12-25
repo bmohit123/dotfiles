@@ -1,0 +1,59 @@
+# ~/.config/zathura/zathurarc
+# Lines starting with # are comments. Reload by restarting zathura.
+
+##### 1. BEHAVIOUR #####
+set selection-clipboard clipboard   # text you select goes to the system clipboard
+set adjust-open best-fit            # fit page to window on open ("width" fits width instead)
+set pages-per-row 1                 # set to 2 for a two-page spread
+set scroll-page-aware true          # scrolling snaps cleanly at page edges
+set scroll-step 80                  # pixels per j/k press
+set recolor false                   # true = dark-mode inversion of the PDF itself (toggle with Ctrl+R)
+
+##### 2. APPEARANCE (Tokyo Night) #####
+set font "JetBrainsMono Nerd Font 10"
+set default-bg                "#1a1b26"   # background behind the page
+set default-fg                "#c0caf5"   # default text colour
+set statusbar-bg              "#16161e"
+set statusbar-fg              "#a9b1d6"
+set inputbar-bg               "#16161e"
+set inputbar-fg               "#c0caf5"
+set notification-bg           "#16161e"
+set notification-fg           "#c0caf5"
+set notification-error-bg     "#16161e"
+set notification-error-fg     "#f7768e"
+set notification-warning-bg   "#16161e"
+set notification-warning-fg   "#e0af68"
+set highlight-color           "#e0af68"   # search matches
+set highlight-active-color    "#7aa2f7"   # current match
+set highlight-fg              "#7aa2f7"
+set completion-bg             "#1a1b26"
+set completion-fg             "#c0caf5"
+set completion-highlight-bg   "#7aa2f7"
+set completion-highlight-fg   "#1a1b26"
+
+# Colours used when recolor is ON (dark mode for PDFs)
+set recolor-lightcolor        "#1a1b26"   # what "white" becomes
+set recolor-darkcolor         "#c0caf5"   # what "black" becomes
+set recolor-keephue           true        # keep images' hues so they stay readable
+
+##### 3. UI #####
+set guioptions sv                   # s = statusbar, v = vertical scrollbar; use "s" alone for minimal
+set statusbar-h-padding 10
+set statusbar-v-padding 6
+
+##### 4. KEYBINDINGS (vim-style) #####
+# Defaults already include h/j/k/l, gg/G, / search, n/N. Extras:
+map u scroll half-up                # half-page up
+map d scroll half-down              # half-page down
+map <C-u> scroll half-up
+map <C-d> scroll half-down
+map J navigate next                 # next page
+map K navigate previous             # previous page
+map <C-r> recolor                   # toggle dark mode
+map i recolor                       # quick toggle with i
+map f toggle_fullscreen
+map <C-n> toggle_statusbar
+map = zoom in
+map - zoom out
+map 0 adjust_window best-fit
+map w adjust_window width

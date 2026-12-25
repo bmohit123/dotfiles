@@ -1,0 +1,134 @@
+# system.toml - how Noctalia behaves: shell, launcher, screenshots, hot corners,
+# hardware services, lockscreen, sounds.
+# Edit this file when the question is "what does it do".
+#
+# CONVENTION: lines starting with "#~ " are experiments. Delete the "#~ " to
+# switch one on, run `noctalia msg config-reload`. List them all:
+#   grep -n '^#~' ~/.config/noctalia/*.toml
+# Experiments are keys that are not set yet. Defaults shown are the documented ones.
+#
+# Reference (v5.4.x): .../configuration/shell/  .../services/  .../ipc/media-and-ui/
+# `noctalia config validate` reports unknown keys. Dump every option with its
+# current value (use this to discover more): noctalia config export full
+#
+# History
+#   - Merged shell.toml and system.toml. Both described behavior, and keeping
+#     them apart meant guessing which one held a setting.
+#   - telemetry_enabled: the old shell.toml said true, but the state file (which
+#     wins) said false, so false is what has been running. Kept false.
+#   - Deleted niri_overview_close_on_launch_enabled: niri-only, does nothing
+#     under Umbriel. The Umbriel equivalent is an experiment below.
+#   - [lockscreen] blurred_desktop used to exist only in the state file.
+#   - Hot corners stay off here on purpose: Umbriel owns top_left (overview) in
+#     umbriel/keybinds.toml and two systems on one corner would fight.
+#   - Sounds: the sound theme moved to ~/.config/noctalia/sounds/mb41.
+
+[shell]
+font_family          = "JetBrainsMono NF"
+clipboard_auto_paste = "ctrl_v"
+polkit_agent         = true
+screen_time_enabled  = true
+telemetry_enabled    = false
+#~ umbriel_overview_close_on_launch_enabled = true   # close the overview when an app is launched from it
+#~ ui_scale                       = 1.0     # panels, launcher, control center (the bar has its own scale)
+#~ lang                           = ""      # empty = auto-detect
+#~ time_format                    = "{:%H:%M}"
+#~ password_style                 = "default"   # default | random
+#~ avatar_path                    = "~/Pictures/avatar.png"
+#~ corner_radius_scale            = 1.0     # 0 square, 1 default, 2 extra round
+#~ button_borders                 = true
+#~ input_borders                  = true
+#~ popup_borders                  = true
+#~ card_borders                   = true
+#~ popup_shadows                  = true
+#~ clipboard_history_max_entries  = 100     # 10 to 10000
+#~ clipboard_image_action_command = ""      # e.g. "satty -f -"
+#~ middle_click_opens_widget_settings = true
+#~ launch_apps_as_systemd_services = false
+#~ launch_apps_custom_command     = ""      # $CMD is replaced by the app command
+#~ disable_mipmaps                = false   # only if icons or wallpaper show GPU artifacts
+#~ offline_mode                   = false
+
+[shell.animation]
+speed = 2.25                    # 1.0 normal, 2.0 twice as fast
+#~ enabled = true               # false turns every transition off
+
+[shell.screen_corners]
+size = 10
+
+[shell.launcher]
+default_view  = "all"
+sort_by_usage = false
+width         = 710
+
+[shell.launcher.panels]
+ignored = ["setup-wizard", "polkit", "test", "launcher"]
+
+[shell.launcher.providers.wallpaper]
+global = true
+prefix = ""
+
+[shell.window_switcher]
+style = "compact"
+
+#~ [shell.mpris]
+#~ blacklist = []                # media players to hide from the media widget
+
+#~ [shell.keyboard_layout.custom_labels]
+#~ "English (US)" = "EN"
+
+# Screenshots. Commands (bind them in umbriel/keybinds.toml):
+#   noctalia msg screenshot-region | screenshot-fullscreen [pick|all|<output>]
+#   noctalia msg screenshot-window | screenshot-annotate | annotate
+# Region and fullscreen need wlr-screencopy, window capture needs ext image
+# capture. Whether Umbriel offers them is untested here: try the commands.
+[shell.screenshot]
+directory = "/home/mb41/Pictures/Screenshots"
+format    = "webp"
+#~ show_cursor             = false
+#~ remember_last_region    = false
+#~ region_modifier         = "none"   # or a modifier key; see the screenshot widget docs
+#~ show_region_dimensions  = true
+#~ show_region_hint        = true
+#~ region_border_width     = 2        # 0 to 20
+#~ region_dim_opacity      = 0.5      # 0.0 to 1.0
+
+[hot_corners]
+enabled = false
+# Only works with enabled = true above, and would fight Umbriel's own corner.
+#~ [hot_corners.bottom_right]
+#~ action  = "command"
+#~ command = "swaylock -f"
+
+[battery]
+warning_threshold = 20
+
+[brightness]
+sync_all_monitors = true
+
+[location]
+address = "Dhangadhi,Nepal"      # weather, night light, theme mode = "auto"
+
+[lockscreen]
+blur_intensity  = 0.3
+fingerprint     = false
+blurred_desktop = true
+
+# Sounds. sound_theme "mb41" is a freedesktop sound theme found through
+# XDG_DATA_DIRS: scripts/start-noctalia.sh adds ~/.config/noctalia to it, so
+# the theme lives at ~/.config/noctalia/sounds/mb41/stereo/*.wav (with its
+# index.theme). Noctalia has no setting for a custom sound folder. If the theme
+# is not found it falls back to "freedesktop". Loose .wav files in
+# ~/.config/noctalia/sounds/ are just your library.
+# sound_volume applies to all shell sounds. Events: message-new-instant,
+# audio-volume-change.
+[audio]
+enable_sounds              = true
+enable_notification_sounds = false
+enable_volume_sounds       = true
+enable_power_sounds        = true
+enable_screenshot_sounds   = true
+sound_theme                = "mb41"      # or "freedesktop"
+sound_volume               = 1.0
+enable_overdrive           = true        # volume sliders up to 150%
+spectrum_frame_rate        = 120

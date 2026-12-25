@@ -1,0 +1,833 @@
+#!/usr/bin/env python3
+"""
+battery - THE battery command for this Arch + KDE laptop.
+
+Run with no arguments for an interactive menu, or use subcommands:
+
+  battery                 interactive menu + live status
+  battery ultra           profile shortcuts: normal | strong | ultra
+  battery status          show power/battery state (read-only)
+  battery list            explain the profiles (read-only)
+  battery watch [sec]     live view: battery %, watt draw, brightness (read-only)
+  battery snapshot        capture a restore point manually (read-only)
+  battery save <profile>  apply a profile (asks for sudo password ONCE)
+  battery restore         undo - back to the state before the first save
+  battery battery-care <50-100|off>
+                          set the charge limit (only if firmware supports it)
+
+Profiles:
+  normal   everyday use  - dimmer screen, everything keeps running
+  strong   stronger      - deeper device sleep, dimmer screen
+  ultra    maximum       - radios quieted, background indexers stopped
+
+A snapshot is captured automatically before the first save, so `restore`
+always returns to exactly what was active before (brightness, ASPM,
+NVIDIA power state, CPU turbo). Only ONE sudo password is needed per run:
+everything afterwards runs silently as root.
+"""
+
+import argparse
+import getpass
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+SNAP = Path.home() / ".local" / "state" / "battery_profiles_snapshot.json"
+
+ASPM_PATH = "/sys/module/pcie_aspm/parameters/policy"
+NVIDIA_PATH = "/sys/bus/pci/devices/0000:01:00.0/power/control"
+NOTURBO_PATH = "/sys/devices/system/cpu/intel_pstate/no_turbo"
+PS_DIR = Path("/sys/class/power_supply")
+
+USER_SERVICES = [
+    "baloo_file", "baloo_file_extractor",      # KDE file indexer
+    "tracker-miner-fs", "tracker-extract",     # GNOME indexer (if present)
+    "nextcloud", "syncthingtray", "dropbox",   # sync tools (if present)
+]
+
+PROFILES = {
+    "normal": {
+        "blurb": "everyday use - keeps GPU/USB/WiFi fully alive",
+        "brightness": 40, "aspm": "powersave", "nvidia": "auto",
+        "boost": False, "wifi": False, "bt": False, "services": False,
+    },
+    "strong": {
+        "blurb": "stronger - deeper PCIe sleep, dimmer screen",
+        "brightness": 30, "aspm": "powersupersave", "nvidia": "auto",
+        "boost": False, "wifi": False, "bt": False, "services": False,
+    },
+    "ultra": {
+        "blurb": "maximum - radios quieted, background tools stopped",
+        "brightness": 20, "aspm": "powersupersave", "nvidia": "auto",
+        "boost": False, "wifi": True, "bt": True, "services": True,
+    },
+}
+
+# ------------------------------------------------------------------ color --
+_COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _c(code, s):
+    return f"\033[{code}m{s}\033[0m" if _COLOR else str(s)
+
+
+def bold(s): return _c("1", s)
+def dim(s):  return _c("2", s)
+def red(s):  return _c("31", s)
+def grn(s):  return _c("32", s)
+def yel(s):  return _c("33", s)
+def cyn(s):  return _c("36", s)
+
+
+def pad(s, width):
+    """Pad to width, ignoring ANSI color codes."""
+    visible = len(_ANSI.sub("", str(s)))
+    return str(s) + " " * max(0, width - visible)
+
+
+def box(lines, width=62):
+    print("  " + "╭" + "─" * (width + 4) + "╮")
+    for ln in lines:
+        print("  │  " + pad(ln, width) + "  │")
+    print("  " + "╰" + "─" * (width + 4) + "╯")
+
+
+def tail(text, n=110):
+    lines = [l.strip() for l in (text or "").strip().splitlines() if l.strip()]
+    return lines[-1][:n] if lines else ""
+
+
+# ------------------------------------------------------------- reporting ---
+class UI:
+    """Prints each step in plain language and keeps a tally for the summary."""
+
+    OK, FAIL, WARN, SKIP = range(4)
+
+    def __init__(self):
+        self.results = []
+        self.n = 0
+
+    def rule(self):
+        print(dim("  " + "─" * 66))
+
+    def header(self, lines):
+        print()
+        box(lines)
+
+    def info(self, text):
+        print(f"    {text}")
+
+    def step(self, title, why=None):
+        self.n += 1
+        print()
+        print(f"  {cyn('[' + str(self.n).rjust(2) + ']')} {bold(title)}")
+        if why:
+            print(f"        {dim('why  ' + why)}")
+
+    def _finish(self, status, detail):
+        self.results.append(status)
+        mark = {self.OK: grn("ok  "), self.FAIL: red("FAIL"),
+                self.WARN: yel("warn"), self.SKIP: dim("skip")}[status]
+        line = f"        {mark}  {detail if detail else ''}"
+        print(line.rstrip())
+
+    def ok(self, detail=""):   self._finish(self.OK, detail)
+    def fail(self, detail=""): self._finish(self.FAIL, detail)
+    def warn(self, detail=""): self._finish(self.WARN, detail)
+    def skip(self, detail=""): self._finish(self.SKIP, detail)
+
+    def summary(self):
+        cnt = {s: self.results.count(s) for s in (self.OK, self.FAIL, self.WARN, self.SKIP)}
+        parts = []
+        if cnt[self.OK]:   parts.append(grn(f"{cnt[self.OK]} ok"))
+        if cnt[self.FAIL]: parts.append(red(f"{cnt[self.FAIL]} failed"))
+        if cnt[self.WARN]: parts.append(yel(f"{cnt[self.WARN]} warnings"))
+        if cnt[self.SKIP]: parts.append(dim(f"{cnt[self.SKIP]} skipped"))
+        print()
+        box(["Result: " + (", ".join(parts) if parts else "nothing to do")]
+            + (["", yel("Some steps failed - run 'battery status' to see what applied.")]
+               if cnt[self.FAIL] else []))
+        print(f"    Undo anytime:  {bold('battery restore')}"
+              f"      Check:  {bold('battery status')}")
+        print()
+
+
+# ------------------------------------------------------------ sysfs basics --
+def read_file(path):
+    try:
+        return Path(path).read_text().strip()
+    except OSError:
+        return None
+
+
+def read_int(path):
+    try:
+        return int(read_file(path))
+    except (TypeError, ValueError):
+        return None
+
+
+def backlight_path():
+    """Find the real backlight device (intel_backlight, nvidia_wmi_ec_backlight...)."""
+    for b in sorted(Path("/sys/class/backlight").glob("*/brightness")):
+        if (b.parent / "max_brightness").exists():
+            return b
+    return None
+
+
+def boost_control():
+    nt = Path(NOTURBO_PATH)
+    if nt.exists():
+        return nt
+    hits = sorted(Path("/sys/devices/system/cpu/cpufreq").glob("policy*/boost"))
+    return hits[0] if hits else None
+
+
+def tlp_running():
+    return shutil.which("tlp") and subprocess.run(
+        ["systemctl", "is-active", "--quiet", "tlp"]).returncode == 0
+
+
+# ------------------------------------------------------- battery / AC info --
+def supplies(kind):
+    if not PS_DIR.is_dir():
+        return []
+    return [d for d in sorted(PS_DIR.iterdir()) if read_file(d / "type") == kind]
+
+
+def battery_dev():
+    bats = supplies("Battery")
+    return bats[0] if bats else None
+
+
+def ac_online():
+    mains = supplies("Mains")
+    if not mains:
+        return None
+    return any(read_int(m / "online") == 1 for m in mains)
+
+
+def battery_info():
+    """Collect everything we know about the battery, in plain units."""
+    b = battery_dev()
+    if b is None:
+        return None
+    power_now = read_int(b / "power_now")            # uW
+    cur_now = read_int(b / "current_now")            # uA
+    volt_now = read_int(b / "voltage_now")           # uV
+    watts = None
+    if power_now:
+        watts = power_now / 1e6
+    elif cur_now is not None and volt_now:
+        watts = (cur_now / 1e6) * (volt_now / 1e6)
+    full = read_int(b / "energy_full") or read_int(b / "charge_full")
+    design = read_int(b / "energy_full_design") or read_int(b / "charge_full_design")
+    now = read_int(b / "energy_now")
+    if now is None:
+        now = read_int(b / "charge_now")
+    status = read_file(b / "status") or "?"
+    eta_h = None
+    if now and watts and watts > 0.05:
+        if status == "Discharging":
+            eta_h = now / (watts * 1e6)
+        elif status == "Charging" and full:
+            eta_h = (full - now) / (watts * 1e6)
+    return {
+        "dev": b.name,
+        "model": read_file(b / "manufacturer") or "",
+        "capacity": read_int(b / "capacity"),
+        "status": status,
+        "watts": watts,
+        "full": full,
+        "design": design,
+        "cycles": read_int(b / "cycle_count"),
+        "eta_h": eta_h,
+        "health": (100.0 * full / design) if (full and design) else None,
+        "limit_end": read_int(b / "charge_control_end_threshold"),
+        "limit_raw": read_file(b / "charge_control_end_threshold"),
+    }
+
+
+def fmt_eta(hours):
+    if hours is None or hours <= 0:
+        return "-"
+    m = int(hours * 60)
+    return f"{m // 60}h{m % 60:02d}m"
+
+
+def bar(pct, width=20):
+    if pct is None:
+        return "[" + "?" * width + "]"
+    n = round(pct / 100 * width)
+    return "[" + grn("#" * n) + dim("-" * (width - n)) + "]"
+
+
+# --------------------------------------------------------------- helpers --
+def sh(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def ensure_root():
+    """Re-exec under sudo with HOME pinned, so the snapshot stays reachable."""
+    global SNAP
+    if os.geteuid() != 0:
+        home = os.environ.get("HOME", str(Path.home()))
+        user = os.environ.get("USER", getpass.getuser())
+        print()
+        box([bold("Root access needed"),
+             "Type your sudo password once - sudo caches it for",
+             "the rest of this run. No more prompts will follow."])
+        print()
+        os.execvp("sudo", ["sudo", f"HOME={home}", f"BATTERY_ORIG_USER={user}",
+                           sys.executable, str(Path(__file__).resolve())] + sys.argv[1:])
+    # Recover the real home (sudo may have reset HOME to /root)
+    su = os.environ.get("SUDO_USER")
+    if su:
+        try:
+            real_home = pwd.getpwnam(su).pw_dir
+        except KeyError:
+            real_home = None
+        if real_home and os.environ.get("HOME") != real_home:
+            os.environ["HOME"] = real_home
+            SNAP = Path(real_home) / ".local" / "state" / "battery_profiles_snapshot.json"
+    # Recover a snapshot that an earlier run accidentally saved under /root
+    legacy = Path("/root/.local/state/battery_profiles_snapshot.json")
+    if legacy.exists() and not SNAP.exists():
+        try:
+            SNAP.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(legacy, SNAP)
+            if os.environ.get("SUDO_USER"):
+                u = pwd.getpwnam(os.environ["SUDO_USER"])
+                os.chown(SNAP, u.pw_uid, u.pw_gid)
+            legacy.unlink()
+            print(dim(f"    (recovered snapshot from earlier run -> {SNAP})"))
+        except OSError:
+            pass
+
+
+def real_user():
+    return (os.environ.get("BATTERY_ORIG_USER")
+            or os.environ.get("SUDO_USER")
+            or getpass.getuser())
+
+
+# ------------------------------------------------------------ sysfs writes --
+def sys_write(ui, path, value, title, why=None):
+    ui.step(title, why)
+    if not Path(path).exists():
+        ui.fail(f"{path} not present on this system")
+        return
+    if not os.access(path, os.W_OK):
+        ui.fail("no write permission (root needed?)")
+        return
+    try:
+        Path(path).write_text(str(value))
+        ui.ok(f"now: {read_file(path)}")
+    except OSError as e:
+        ui.fail(str(e))
+
+
+def set_brightness(ui, pct):
+    ui.step(f"Screen brightness -> {pct}%",
+            "the display is usually the single biggest battery drain")
+    b = backlight_path()
+    if b is None:
+        ui.fail("no backlight device found")
+        return
+    try:
+        maxb = int((b.parent / "max_brightness").read_text())
+        val = maxb * pct // 100
+        b.write_text(str(val))
+        ui.ok(f"{val}/{maxb}  ({b.parent.name})")
+    except OSError as e:
+        ui.fail(str(e))
+
+
+def set_boost(ui, on):
+    ctl = boost_control()
+    ui.step("CPU turbo boost -> " + ("on" if on else "off"),
+            "turbo trades a lot of power for a little extra speed")
+    if ctl is None:
+        ui.fail("no boost control interface found")
+        return
+    # intel_pstate uses inverted semantics: no_turbo=1 means turbo disabled
+    val = ("0" if on else "1") if ctl.name == "no_turbo" else ("1" if on else "0")
+    try:
+        ctl.write_text(val)
+        ui.ok(f"{ctl.name}={val}")
+    except OSError as e:
+        ui.fail(str(e))
+
+
+# ------------------------------------------------------------ TLP / tools --
+def tlp_switch(ui, mode, title):
+    ui.step(title, "TLP applies low-level power rules (PCIe, USB, disk, CPU)")
+    if not shutil.which("tlp"):
+        ui.warn("tlp not installed - skipped")
+        return
+    r = sh(["tlp", mode])
+    if r.returncode == 0:
+        ui.ok(f"tlp {mode}")
+    else:
+        ui.fail(f"exit {r.returncode}: {tail(r.stderr or r.stdout)}")
+
+
+def autocpufreq(ui):
+    ui.step("auto-cpufreq -> powersave", "helper daemon for CPU governor tuning")
+    if not shutil.which("auto-cpufreq"):
+        ui.skip("not installed - that's fine, tlp already handles the CPU governor")
+        return
+    if tlp_running():
+        ui.warn("skipped - auto-cpufreq conflicts with the running tlp service")
+        return
+    r = sh(["auto-cpufreq", "--force", "powersave"])
+    if r.returncode == 0:
+        ui.ok("--force powersave")
+    else:
+        ui.warn(f"exit {r.returncode}: {tail(r.stderr or r.stdout)}")
+
+
+def rfkill(ui, dev, block, title, why=None):
+    ui.step(title, why)
+    if not shutil.which("rfkill"):
+        ui.warn("rfkill not installed - skipped")
+        return
+    r = sh(["rfkill", "block" if block else "unblock", dev])
+    ui.ok() if r.returncode == 0 else ui.fail(f"exit {r.returncode}: {tail(r.stderr)}")
+
+
+def wifi_power_save(ui, on):
+    state = "on" if on else "off"
+    ui.step(f"WiFi power save -> {state}",
+            "saves power; adds a tiny bit of network latency")
+    if not shutil.which("iw"):
+        ui.warn("iw not installed - skipped")
+        return
+    out = sh(["iw", "dev"]).stdout
+    ifaces = [ln.split()[1] for ln in out.splitlines() if ln.strip().startswith("Interface")]
+    if not ifaces:
+        ui.warn("no WiFi interfaces found")
+        return
+    bad = [i for i in ifaces
+           if sh(["iw", "dev", i, "set", "power_save", state]).returncode != 0]
+    ui.ok(", ".join(ifaces)) if not bad else ui.fail("failed on: " + ", ".join(bad))
+
+
+def user_session_id(user):
+    """Find the active graphical/login session id for a user (for polkit)."""
+    try:
+        uid = str(pwd.getpwnam(user).pw_uid)
+    except KeyError:
+        return None
+    r = sh(["loginctl", "show-user", user, "-p", "Sessions"])
+    for sid in r.stdout.strip().split("=", 1)[-1].split():
+        props = sh(["loginctl", "show-session", sid,
+                    "-p", "Active", "-p", "Class", "-p", "Type"]).stdout
+        d = dict(ln.split("=", 1) for ln in props.splitlines() if "=" in ln)
+        if (d.get("Active") == "yes" and d.get("Class") == "user"
+                and d.get("Type") not in (None, "unspecified")):
+            return sid
+    # no active session - fall back to any non-manager one
+    for sid in r.stdout.strip().split("=", 1)[-1].split():
+        props = sh(["loginctl", "show-session", sid, "-p", "Class"]).stdout
+        if "Class=user" in props:
+            return sid
+    return None
+
+
+def user_unit_exists(user, unit):
+    """Check disk for the user unit - avoids touching the bus for nothing."""
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        return False
+    dirs = ["/usr/lib/systemd/user", "/usr/local/lib/systemd/user",
+            "/etc/systemd/user",
+            f"{pw.pw_dir}/.config/systemd/user",
+            f"/run/user/{pw.pw_uid}/systemd/generator",
+            f"/run/user/{pw.pw_uid}/systemd/generator.control"]
+    return any((Path(d) / f"{unit}.service").exists() for d in dirs)
+
+
+def user_services(ui, action, units):
+    """Start/stop user services inside the user's own login session.
+
+    Runs as the user (not root - root may not touch the user bus) but with
+    the session environment attached, so polkit recognizes the caller and
+    allows it silently. All units go out in a single systemctl call.
+    """
+    label = {"stop": "Stop", "start": "Restart"}.get(action, action.capitalize())
+    ui.step(f"{label} background services",
+            "indexers/sync tools wake the CPU and disk in the background")
+    user = real_user()
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        ui.warn(f"user '{user}' unknown - skipped")
+        return
+
+    existing = [u for u in units if user_unit_exists(user, u)]
+    if not existing:
+        ui.skip("none of these are installed as services on this system "
+                "(nothing to stop - perfectly normal)")
+        return
+
+    rundir = Path("/run/user") / str(pw.pw_uid)
+    if not (rundir / "bus").exists():
+        ui.warn(f"no desktop session for '{user}' found - skipped")
+        return
+
+    env_pairs = [f"XDG_RUNTIME_DIR={rundir}",
+                 f"DBUS_SESSION_BUS_ADDRESS=unix:path={rundir}/bus"]
+    sess = user_session_id(user)
+    if sess:
+        env_pairs.append(f"XDG_SESSION_ID={sess}")
+
+    if action == "start":
+        sh(["runuser", "-u", user, "--", "env", *env_pairs,
+            "systemctl", "--user", "stop", *existing])  # idempotent restart
+    r = sh(["runuser", "-u", user, "--", "env", *env_pairs,
+            "systemctl", "--user", action, *existing])
+    if r.returncode == 0:
+        verb = "stopped" if action == "stop" else "started"
+        ui.ok(f"{verb} silently: {', '.join(existing)}  (no password needed)")
+    else:
+        ui.warn(f"exit {r.returncode}: {tail(r.stderr)}")
+
+
+# --------------------------------------------------------------- snapshot --
+def snapshot(ui):
+    ui.step("Snapshot current state",
+            "this is what 'restore' will go back to")
+    if SNAP.exists():
+        ui.skip(f"already exists: {SNAP}")
+        return
+    b = backlight_path()
+    try:
+        SNAP.parent.mkdir(parents=True, exist_ok=True)
+        aspm = read_file(ASPM_PATH)
+        data = {
+            "backlight_path": str(b.parent) if b else "",
+            "backlight_cur": read_file(b) if b else "",
+            "backlight_max": read_file(b.parent / "max_brightness") if b else "",
+            "aspm_policy": aspm.split()[0].strip("[]") if aspm else "default",
+            "nvidia_control": read_file(NVIDIA_PATH) or "auto",
+            "no_turbo": read_file(NOTURBO_PATH) or "0",
+        }
+        SNAP.write_text(json.dumps(data, indent=2))
+        if os.environ.get("SUDO_USER"):
+            u = pwd.getpwnam(os.environ["SUDO_USER"])
+            os.chown(SNAP, u.pw_uid, u.pw_gid)
+        ui.ok(str(SNAP))
+    except OSError as e:
+        ui.fail(str(e))
+
+
+def snap_value(key, default=""):
+    if not SNAP.exists():
+        return default
+    try:
+        return json.loads(SNAP.read_text()).get(key) or default
+    except (OSError, ValueError):
+        return default
+
+
+# -------------------------------------------------------------- commands --
+def cmd_status(_args=None):
+    ui = UI()
+    ui.header([bold("Power status")])
+
+    ac = ac_online()
+    src = {True: grn("AC power"), False: yel("battery"), None: "?"}[ac]
+    print(f"    power source : {src}")
+
+    info = battery_info()
+    if info:
+        pct = info["capacity"]
+        print(f"    battery      : {str(pct if pct is not None else '?'):>3}% "
+              f"{bar(pct)}  {info['status'].lower()}"
+              + (f"  {dim('(' + info['model'] + ')')}" if info["model"] else ""))
+        if info["watts"]:
+            verb = {"Discharging": "draw", "Charging": "charge rate"}.get(info["status"], "power")
+            print(f"    {verb:<13}: {info['watts']:.1f} W")
+        tail_txt = ("remaining" if info["status"] == "Discharging"
+                    else "until full" if info["status"] == "Charging" else "")
+        print(f"    est. time    : {fmt_eta(info['eta_h'])}  {dim(tail_txt)}")
+        if info["health"]:
+            h = yel if info["health"] < 85 else dim
+            wh = ""
+            if info["full"] and info["design"]:
+                wh = "  " + dim("{:.1f}/{:.1f} Wh".format(
+                    info["full"] / 1e6, info["design"] / 1e6))
+            print(f"    health       : {h('{:.0f}%'.format(info['health']))}{wh}")
+        if info["cycles"] is not None:
+            print(f"    cycles       : {info['cycles']}")
+        if info["limit_raw"] is not None:
+            limited = info["limit_end"] and info["limit_end"] < 100
+            lim = yel(info["limit_raw"]) if limited else info["limit_raw"]
+            extra = "  " + dim("(battery battery-care off to undo)") if limited else ""
+            print(f"    charge limit : {lim}%{extra}")
+    else:
+        print("    battery      : " + yel("no battery device found"))
+
+    b = backlight_path()
+    if b:
+        print(f"    brightness   : {read_file(b)}/{read_file(b.parent / 'max_brightness')}"
+              f"   {dim('(' + b.parent.name + ')')}")
+    print(f"    PCIe ASPM    : {read_file(ASPM_PATH) or '-'}")
+    print(f"    NVIDIA power : {read_file(NVIDIA_PATH) or '-'}")
+    nt = read_file(NOTURBO_PATH)
+    print(f"    turbo        : {'off (no_turbo=1)' if nt == '1' else 'on' if nt else '-'}")
+    print(f"    governor     : {read_file('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor') or '-'}")
+    tlp_a = sh(["systemctl", "is-active", "tlp"]).stdout.strip()
+    tlp_e = sh(["systemctl", "is-enabled", "tlp"]).stdout.strip()
+    ppd = sh(["systemctl", "is-active", "power-profiles-daemon"]).stdout.strip()
+    print(f"    tlp          : {tlp_a} (enabled: {tlp_e})"
+          + (f"   {dim('ppd: ' + ppd)}" if ppd != "inactive" else ""))
+    print(f"    snapshot     : "
+          + (grn("present") + f"  {dim(str(SNAP))}" if SNAP.exists()
+             else dim("none - next save captures the current state")))
+    print()
+
+
+def cmd_list(_args=None):
+    ui = UI()
+    ui.header([bold("Profiles")])
+    for name, p in PROFILES.items():
+        print(f"    {cyn(name):<8} {p['blurb']}")
+        bits = [f"brightness {p['brightness']}%", f"ASPM {p['aspm']}",
+                f"NVIDIA {p['nvidia']}", "turbo off" if not p["boost"] else "turbo on"]
+        if p["wifi"]:     bits.append("wifi power-save")
+        if p["bt"]:       bits.append("bluetooth off")
+        if p["services"]: bits.append("indexers/sync stopped")
+        print(f"             {dim(', '.join(bits))}")
+    print()
+    for name, desc in [
+        ("restore",         "undo - back to the state before the first save"),
+        ("status",          "show what is applied right now"),
+        ("watch [sec]",     "live view of battery %, watt draw and brightness"),
+        ("snapshot",        "capture the current state as a restore point"),
+        ("battery-care N",  "limit max charge, e.g. 'battery battery-care 80'"),
+    ]:
+        print(f"    {cyn(name):<15} {desc}")
+    print()
+
+
+def cmd_snapshot(_args=None):
+    ui = UI()
+    ui.header([bold("Snapshot")])
+    snapshot(ui)
+    print()
+
+
+def cmd_watch(args):
+    interval = max(1, args.interval or 2)
+    print(dim("  Watching power state - Ctrl+C to stop"))
+    print()
+    try:
+        while True:
+            info = battery_info()
+            ac = ac_online()
+            b = backlight_path()
+            pct = info["capacity"] if info else None
+            watts = f"{info['watts']:.1f} W" if info and info["watts"] else "  -  "
+            status = info["status"].lower() if info else "?"
+            src = "AC " if ac else "bat" if ac is not None else "?"
+            line = (f"  {time.strftime('%H:%M:%S')}  "
+                    f"{bar(pct, 12)} {str(pct or '?'):>3}%  "
+                    f"{watts:>7}  {status:<11}  {src:<3}  "
+                    f"bright {read_file(b) if b else '-'}")
+            print("\r" + line, end="", flush=True)
+            time.sleep(interval)
+    except KeyboardInterrupt:
+        print()
+        print()
+
+
+def cmd_save(args):
+    p = PROFILES[args.profile]
+    ensure_root()
+    ui = UI()
+    ui.header([f"Applying profile:  {bold(args.profile)}", p["blurb"]])
+    snapshot(ui)  # only captures if none exists yet - keeps the original baseline safe
+    set_brightness(ui, p["brightness"])
+    sys_write(ui, ASPM_PATH, p["aspm"], f"PCIe ASPM -> {p['aspm']}",
+              "lets idle expansion cards sleep deeply")
+    sys_write(ui, NVIDIA_PATH, p["nvidia"], f"NVIDIA power control -> {p['nvidia']}",
+              "lets the discrete GPU power down when idle")
+    set_boost(ui, p["boost"])
+    tlp_switch(ui, "bat", "TLP -> battery mode")
+    autocpufreq(ui)
+    if p["bt"]:
+        rfkill(ui, "bluetooth", True, "Bluetooth -> blocked",
+               "the radio keeps scanning otherwise")
+    if p["wifi"]:
+        wifi_power_save(ui, True)
+    if p["services"]:
+        user_services(ui, "stop", USER_SERVICES)
+    ui.summary()
+
+
+def cmd_restore(_args=None):
+    ensure_root()
+    ui = UI()
+    has_snap = SNAP.exists()
+    ui.header([bold("Restoring previous state"),
+               dim(str(SNAP)) if has_snap else yel("no snapshot - using safe defaults")])
+
+    saved_b = snap_value("backlight_cur")
+    if saved_b:
+        ui.step("Screen brightness -> saved value",
+                "the display setting captured at snapshot time")
+        target = Path(snap_value("backlight_path")) / "brightness"
+        if not target.exists():
+            b = backlight_path()
+            target = b if b else Path("/nonexistent")
+        if target.exists():
+            try:
+                target.write_text(saved_b)
+                ui.ok(f"{saved_b}/{read_file(target.parent / 'max_brightness')}")
+            except OSError as e:
+                ui.fail(str(e))
+        else:
+            ui.fail("no backlight device found")
+    else:
+        set_brightness(ui, 70)
+
+    v_aspm = snap_value("aspm_policy", "default")
+    v_nv = snap_value("nvidia_control", "on")
+    v_turbo = snap_value("no_turbo", "0")
+    sys_write(ui, ASPM_PATH, v_aspm, f"PCIe ASPM -> {v_aspm}")
+    sys_write(ui, NVIDIA_PATH, v_nv, f"NVIDIA power control -> {v_nv}")
+    set_boost(ui, v_turbo == "0")
+    tlp_switch(ui, "start", "TLP -> re-evaluate AC/battery")
+    rfkill(ui, "bluetooth", False, "Bluetooth -> unblocked")
+    wifi_power_save(ui, False)
+    user_services(ui, "start", USER_SERVICES)
+
+    if has_snap:
+        try:
+            SNAP.unlink()
+            ui.info(dim("snapshot consumed (deleted) - the next save takes a fresh one"))
+        except OSError:
+            pass
+    ui.summary()
+
+
+def cmd_battery_care(args):
+    ensure_root()
+    ui = UI()
+    b = battery_dev()
+    ui.header([bold("Battery care (charge limit)")])
+    if b is None:
+        ui.info(yel("no battery device found"))
+        return
+    path = b / "charge_control_end_threshold"
+    if not path.exists():
+        ui.info(yel(f"your firmware does not support charge thresholds ({b.name})"))
+        ui.info(dim("nothing was changed"))
+        print()
+        return
+    if args.percent == "off":
+        val = 100
+        ui.info("disabling the limit -> charges to 100% again")
+    else:
+        val = args.percent
+        ui.info(f"limiting max charge to {yel(str(val))}%")
+        ui.info(dim("why: keeping a battery near 80% slows ageing; plug in more often"))
+    sys_write(ui, str(path), val, f"charge_control_end_threshold -> {val}%")
+
+
+def cmd_menu(_args=None):
+    cmd_status()
+    print(bold("    What do you want to do?"))
+    keys = list(PROFILES)
+    for i, k in enumerate(keys, 1):
+        print(f"      {cyn(str(i))}) {k:<8} {dim(PROFILES[k]['blurb'])}")
+    print(f"      {cyn('r')}) restore     {dim('undo - back to before the first save')}")
+    print(f"      {cyn('w')}) watch       {dim('live battery/watt view')}")
+    print(f"      {cyn('q')}) quit")
+    try:
+        choice = input(f"\n    {bold('>')} ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return
+    if choice in ("q", ""):
+        return
+    if choice in ("1", "2", "3"):
+        cmd_save(argparse.Namespace(profile=keys[int(choice) - 1]))
+    elif choice in keys:
+        cmd_save(argparse.Namespace(profile=choice))
+    elif choice == "r":
+        cmd_restore(None)
+    elif choice == "w":
+        cmd_watch(argparse.Namespace(interval=2))
+    else:
+        print(yel(f"    unknown choice: {choice}"))
+
+
+def main():
+    # shortcuts: `battery ultra` == `battery save ultra`
+    # (must happen before argparse, otherwise 'ultra' is an invalid subcommand)
+    if len(sys.argv) > 1:
+        if sys.argv[1] == "nogpu":
+            sys.argv[1] = "strong"
+        if sys.argv[1] in PROFILES:
+            sys.argv.insert(1, "save")
+
+    ap = argparse.ArgumentParser(
+        prog="battery",
+        description="THE battery command for this laptop (profiles, monitoring, "
+                    "auto-snapshot, ONE sudo password per run).",
+        epilog="examples:  battery ultra    battery status    battery watch 5",
+    )
+    sub = ap.add_subparsers(dest="cmd")
+    sub.add_parser("status",   help="show power/battery state")
+    sub.add_parser("list",     help="explain the profiles")
+    sub.add_parser("snapshot", help="capture a restore point manually")
+    wp = sub.add_parser("watch", help="live battery/watt/brightness view")
+    wp.add_argument("interval", nargs="?", type=int, help="seconds between updates (default 2)")
+    sp = sub.add_parser("save", help="apply a profile")
+    sp.add_argument("profile", choices=sorted(PROFILES))
+    sub.add_parser("restore", help="go back to the pre-save state")
+    bc = sub.add_parser("battery-care", help="limit max charge (needs firmware support)")
+    bc.add_argument("percent", help="'off' or 50-100")
+    args = ap.parse_args()
+
+    if args.cmd == "battery-care":
+        p = args.percent
+        if p != "off":
+            try:
+                p = int(p)
+                if not 50 <= p <= 100:
+                    raise ValueError
+            except ValueError:
+                ap.error("battery-care expects 'off' or a number between 50 and 100")
+            args.percent = p
+
+    actions = {"status": cmd_status, "list": cmd_list, "snapshot": cmd_snapshot,
+               "watch": cmd_watch, "save": cmd_save, "restore": cmd_restore,
+               "battery-care": cmd_battery_care}
+    if not args.cmd:
+        if sys.stdin.isatty():
+            cmd_menu()
+            return 0
+        ap.print_help()
+        return 0
+    try:
+        actions[args.cmd](args)
+    except KeyboardInterrupt:
+        print("\n" + yel("interrupted"))
+        return 130
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

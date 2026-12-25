@@ -1,0 +1,9 @@
+# npm user config (moved out of ~/.npmrc)
+# The env var NPM_CONFIG_USERCONFIG points npm here.
+
+# Cache + logs: keep out of $HOME/.npm
+cache=${HOME}/.cache/npm
+
+# User-wide global installs: binaries land in ~/.local/bin (already on PATH),
+# packages in ~/.local/lib/node_modules. No sudo, no ~/.npm-global.
+prefix=${HOME}/.local

@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""
+web - play a web video while downloading and caching its media chunks.
+
+Usage:
+    web "https://www.youtube.com/watch?v=..."
+    web -d "https://www.youtube.com/watch?v=..."
+    web -r
+
+The program resolves separate video/audio HTTP streams with yt-dlp, starts a
+local HTTP range proxy, and points mpv at that proxy.  Chunks are downloaded
+ahead in the background.  When mpv seeks, the requested chunk is prioritized;
+already downloaded chunks are served from ~/.cache/WEB immediately.
+"""
+
+from __future__ import annotations
+
+import argparse
+import heapq
+import http.server
+import json
+import os
+import random
+import re
+import shutil
+import signal
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+
+MPV = os.environ.get("MPV_BIN", "mpv")
+YTDLP = os.environ.get("YTDLP_BIN", "yt-dlp")
+ROOT = Path(os.environ.get("WEB_CACHE_DIR", "~/.cache/WEB")).expanduser()
+MAX_HEIGHT = int(os.environ.get("WEB_MAX_HEIGHT", "720"))
+# Four MiB starts playback faster than the old eight MiB chunks while still
+# keeping range-request overhead reasonable. Override with WEB_CHUNK_MB.
+CHUNK_SIZE = int(os.environ.get("WEB_CHUNK_MB", "4")) * 1024 * 1024
+PREFETCH_CHUNKS = int(os.environ.get("WEB_PREFETCH_CHUNKS", "16"))
+WORKERS = int(os.environ.get("WEB_WORKERS", "3"))
+TIMEOUT = float(os.environ.get("WEB_NETWORK_TIMEOUT", "60"))
+
+
+def fail(message: str) -> None:
+    print(f"web: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def command_exists(name: str) -> None:
+    if not any(os.access(Path(directory) / name, os.X_OK) for directory in os.environ.get("PATH", "").split(os.pathsep)):
+        fail(f"{name} was not found in PATH")
+
+
+def safe_name(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", value)
+
+
+def resolve(url: str) -> dict:
+    """Resolve range-capable HTTPS streams, preferring up to 720p."""
+    selector = (
+        f"bestvideo[height<={MAX_HEIGHT}][protocol=https]+bestaudio[protocol=https]/"
+        f"best[height<={MAX_HEIGHT}][protocol=https]/"
+        f"bestvideo[height<=720][protocol=https]+bestaudio[protocol=https]/"
+        f"best[height<=720][protocol=https]"
+    )
+    command = [
+        YTDLP,
+        "--no-warnings",
+        "--no-playlist",
+        "--dump-single-json",
+        "--format",
+        selector,
+        url,
+    ]
+    try:
+        result = subprocess.run(command, check=True, text=True, capture_output=True)
+        info = json.loads(result.stdout)
+    except FileNotFoundError:
+        fail("yt-dlp was not found in PATH")
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or str(exc)).strip().splitlines()[-1]
+        fail(f"yt-dlp could not resolve this URL: {detail}")
+    except json.JSONDecodeError:
+        fail("yt-dlp returned invalid metadata")
+
+    requested = info.get("requested_formats") or [info]
+    video = next((item for item in requested if item.get("vcodec", "none") != "none"), None)
+    audio = next((item for item in requested if item.get("acodec", "none") != "none"), None)
+
+    if video is None or not video.get("url"):
+        fail("yt-dlp did not return a playable video stream")
+
+    # A combined stream is served through /media.  Separate streams are served
+    # independently and mpv combines them using --audio-file.
+    if audio is not None and video.get("format_id") != audio.get("format_id"):
+        streams = {"video": video, "audio": audio}
+    else:
+        streams = {"media": video}
+
+    for stream in streams.values():
+        if not stream.get("url") or not str(stream.get("protocol", "")).startswith("https"):
+            fail("the selected site format is not HTTP-range capable; try WEB_MAX_HEIGHT=720")
+
+    return {"id": info.get("id", "video"), "title": info.get("title", ""), "streams": streams}
+
+
+def stream_headers(stream: dict) -> dict:
+    headers = {"User-Agent": "Mozilla/5.0"}
+    for key, value in (stream.get("http_headers") or {}).items():
+        if key.lower() not in {"host", "content-length", "range"}:
+            headers[key] = value
+    return headers
+
+
+def get_size(stream: dict) -> int:
+    """Get the remote object's exact size with a one-byte range request."""
+    request = urllib.request.Request(
+        stream["url"], headers={**stream_headers(stream), "Range": "bytes=0-0"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            content_range = response.headers.get("Content-Range", "")
+            match = re.search(r"/([0-9]+)$", content_range)
+            if match:
+                return int(match.group(1))
+            length = response.headers.get("Content-Length")
+            if length:
+                return int(length)
+    except (urllib.error.URLError, ValueError) as exc:
+        fail(f"could not determine remote stream size: {exc}")
+    fail("remote server did not provide a stream size")
+
+
+class ChunkStore:
+    """Persistent sparse file whose chunks are filled by prioritized workers."""
+
+    def __init__(self, directory: Path, name: str, stream: dict):
+        self.directory = directory
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.name = name
+        self.stream = stream
+        # yt-dlp normally provides the exact Content-Length. Using it avoids
+        # an extra network range request for every audio/video stream during
+        # startup; fall back to probing when a site omits it.
+        advertised_size = stream.get("filesize")
+        self.size = int(advertised_size) if advertised_size else get_size(stream)
+        self.chunks = (self.size + CHUNK_SIZE - 1) // CHUNK_SIZE
+        self.path = self.directory / f"{safe_name(name)}.bin"
+        self.state_path = self.directory / f"{safe_name(name)}.json"
+        self.lock = threading.RLock()
+        self.condition = threading.Condition(self.lock)
+        self.done = set()
+        self.queued: Dict[int, Tuple[int, int]] = {}
+        self.events: Dict[int, threading.Event] = {}
+        self.errors: Dict[int, Exception] = {}
+        self.queue = []
+        self.sequence = 0
+        self.stopping = False
+
+        state = {}
+        try:
+            state = json.loads(self.state_path.read_text())
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
+            pass
+        if state.get("size") == self.size:
+            old_chunk_size = int(state.get("chunk_size") or 0)
+            old_done = {int(item) for item in state.get("done", []) if int(item) >= 0}
+            if old_chunk_size == CHUNK_SIZE:
+                self.done = {item for item in old_done if item < self.chunks}
+            elif old_chunk_size > 0:
+                # Reuse completed ranges when the configured chunk size
+                # changes, rather than throwing away a usable old cache.
+                for index in range(self.chunks):
+                    start = index * CHUNK_SIZE
+                    end = min(self.size - 1, start + CHUNK_SIZE - 1)
+                    first_old = start // old_chunk_size
+                    last_old = end // old_chunk_size
+                    if all(item in old_done for item in range(first_old, last_old + 1)):
+                        self.done.add(index)
+
+        if not self.path.exists() or self.path.stat().st_size != self.size:
+            with self.path.open("wb") as output:
+                output.truncate(self.size)
+
+        self.workers = [threading.Thread(target=self._worker, daemon=True) for _ in range(max(1, WORKERS))]
+        for worker in self.workers:
+            worker.start()
+        self.prefetcher = threading.Thread(target=self._prefetch_loop, daemon=True)
+        self.prefetcher.start()
+
+    def _save_state(self) -> None:
+        temporary = self.state_path.with_suffix(".tmp")
+        data = {"size": self.size, "chunk_size": CHUNK_SIZE, "done": sorted(self.done)}
+        temporary.write_text(json.dumps(data))
+        os.replace(temporary, self.state_path)
+
+    def _enqueue(self, index: int, priority: int) -> threading.Event:
+        with self.condition:
+            if index in self.done:
+                event = threading.Event()
+                event.set()
+                return event
+            event = self.events.setdefault(index, threading.Event())
+            old = self.queued.get(index)
+            if old is None or priority < old[0]:
+                self.sequence += 1
+                item = (priority, self.sequence)
+                self.queued[index] = item
+                heapq.heappush(self.queue, (priority, self.sequence, index))
+                self.condition.notify()
+            return event
+
+    def wait_for_chunk(self, index: int, priority: int = 0) -> None:
+        if index < 0 or index >= self.chunks:
+            return
+        event = self._enqueue(index, priority)
+        event.wait()
+        with self.lock:
+            error = self.errors.get(index)
+        if error:
+            raise error
+
+    def _worker(self) -> None:
+        while True:
+            with self.condition:
+                while not self.queue and not self.stopping:
+                    self.condition.wait(0.5)
+                if self.stopping:
+                    return
+                priority, sequence, index = heapq.heappop(self.queue)
+                if self.queued.get(index) != (priority, sequence):
+                    continue
+                del self.queued[index]
+
+            try:
+                self._download(index)
+            except Exception as error:  # wake the HTTP request instead of hanging
+                with self.condition:
+                    self.errors[index] = error
+                    event = self.events.get(index)
+                    if event:
+                        event.set()
+
+    def _download(self, index: int) -> None:
+        start = index * CHUNK_SIZE
+        end = min(self.size - 1, start + CHUNK_SIZE - 1)
+        expected = end - start + 1
+        error: Optional[Exception] = None
+
+        for attempt in range(3):
+            try:
+                request = urllib.request.Request(
+                    self.stream["url"],
+                    headers={**stream_headers(self.stream), "Range": f"bytes={start}-{end}"},
+                )
+                with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                    status = getattr(response, "status", response.getcode())
+                    data = response.read(expected)
+                    if status != 206 and start != 0:
+                        raise IOError(f"remote server ignored range request (HTTP {status})")
+                    if len(data) != expected:
+                        raise IOError(f"short range response: got {len(data)}, expected {expected}")
+                with self.path.open("r+b") as output:
+                    output.seek(start)
+                    output.write(data)
+                    output.flush()
+                with self.condition:
+                    self.done.add(index)
+                    self.errors.pop(index, None)
+                    self._save_state()
+                    event = self.events.get(index)
+                    if event:
+                        event.set()
+                    self.condition.notify_all()
+                return
+            except (urllib.error.URLError, urllib.error.HTTPError, OSError, IOError) as exc:
+                error = exc
+                time.sleep(min(2 ** attempt, 5))
+
+        with self.condition:
+            self.errors[index] = error or IOError("unknown download error")
+            event = self.events.get(index)
+            if event:
+                event.set()
+
+    def _prefetch_loop(self) -> None:
+        cursor = 0
+        while not self.stopping:
+            with self.condition:
+                pending = len(self.queued)
+                while cursor < self.chunks and pending < PREFETCH_CHUNKS:
+                    if cursor not in self.done:
+                        self._enqueue(cursor, 10)
+                        pending += 1
+                    cursor += 1
+            time.sleep(0.2)
+
+    def read_part(self, start: int, length: int) -> bytes:
+        with self.path.open("rb") as source:
+            source.seek(start)
+            return source.read(length)
+
+    def stop(self) -> None:
+        with self.condition:
+            self.stopping = True
+            self.condition.notify_all()
+
+
+class ProxyHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, _format: str, *_args) -> None:
+        return
+
+    def do_HEAD(self) -> None:
+        store = self.server.stores.get(self.path.split("?", 1)[0])
+        if not store:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", self.server.types[self.path.split("?", 1)[0]])
+        self.send_header("Content-Length", str(store.size))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        path = self.path.split("?", 1)[0]
+        store = self.server.stores.get(path)
+        if not store:
+            self.send_error(404)
+            return
+
+        start, end = 0, store.size - 1
+        range_header = self.headers.get("Range")
+        if range_header:
+            match = re.fullmatch(r"bytes=(\d+)-(\d*)", range_header.strip())
+            if not match:
+                self.send_error(416)
+                return
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else store.size - 1
+            if start >= store.size or end < start:
+                self.send_error(416)
+                return
+            end = min(end, store.size - 1)
+            self.send_response(206)
+            self.send_header("Content-Range", f"bytes {start}-{end}/{store.size}")
+        else:
+            self.send_response(200)
+
+        self.send_header("Content-Type", self.server.types[path])
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Connection", "close")
+        self.end_headers()
+
+        try:
+            position = start
+            while position <= end:
+                chunk = position // CHUNK_SIZE
+                store.wait_for_chunk(chunk, priority=0)
+                chunk_end = min(end, (chunk + 1) * CHUNK_SIZE - 1)
+                data = store.read_part(position, chunk_end - position + 1)
+                if not data:
+                    raise IOError("cached chunk was empty")
+                self.wfile.write(data)
+                self.wfile.flush()
+                position += len(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:
+            print(f"web: proxy error: {exc}", file=sys.stderr)
+
+
+class ProxyServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+
+    def __init__(self, stores: dict, types: dict):
+        self.stores = stores
+        self.types = types
+        super().__init__(("127.0.0.1", 0), ProxyHandler)
+
+
+def content_type(stream: dict, is_audio: bool = False) -> str:
+    ext = (stream.get("ext") or "").lower()
+    if ext == "mp4":
+        return "audio/mp4" if is_audio else "video/mp4"
+    if ext == "webm":
+        return "audio/webm" if is_audio else "video/webm"
+    return "application/octet-stream"
+
+
+def remove_cache() -> int:
+    """Remove only the configured WEB cache, never saved MP4 files."""
+    resolved = ROOT.resolve()
+    home = Path.home().resolve()
+    if resolved in {Path("/"), home}:
+        fail(f"refusing to remove unsafe cache path: {resolved}")
+    if not ROOT.exists():
+        print(f"web: cache does not exist: {ROOT}")
+        return 0
+    shutil.rmtree(ROOT)
+    print(f"web: removed cache: {ROOT}")
+    return 0
+
+
+def export_mp4(url: str) -> int:
+    """Download and combine a broadly compatible MP4 in ~/Videos/Web."""
+    output_dir = Path(
+        os.environ.get("WEB_OUTPUT_DIR", str(Path.home() / "Videos" / "Web"))
+    ).expanduser()
+    temporary_dir = ROOT / "exports" / "tmp"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    temporary_dir.mkdir(parents=True, exist_ok=True)
+
+    selector = (
+        f"bestvideo[height<={MAX_HEIGHT}][vcodec^=avc1]+bestaudio[acodec^=mp4a]/"
+        f"best[height<={MAX_HEIGHT}][ext=mp4]/"
+        f"bestvideo[height<={MAX_HEIGHT}]+bestaudio/"
+        f"best[height<={MAX_HEIGHT}]/best"
+    )
+    command = [
+        YTDLP,
+        "--no-playlist",
+        "--continue",
+        "--no-overwrites",
+        "--newline",
+        "--format",
+        selector,
+        "--merge-output-format",
+        "mp4",
+        "--remux-video",
+        "mp4",
+        "--paths",
+        f"home:{output_dir}",
+        "--paths",
+        f"temp:{temporary_dir}",
+        "--output",
+        "%(title)s [%(id)s].%(ext)s",
+        url,
+    ]
+    print(f"web: saving MP4 to {output_dir}", file=sys.stderr)
+    return subprocess.run(command).returncode
+
+
+def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--export-mp4":
+        if len(sys.argv) != 3:
+            fail("internal MP4 export mode requires one URL")
+        command_exists(YTDLP)
+        command_exists("ffmpeg")
+        return export_mp4(sys.argv[2])
+
+    parser = argparse.ArgumentParser(
+        add_help=True,
+        usage='web URL [mpv options]\n       web -d URL [mpv options]\n       web -r',
+        description="Play web video with simultaneous range caching.",
+    )
+    parser.add_argument("-d", "--download", metavar="URL", help="also save a combined MP4 to ~/Videos/Web")
+    parser.add_argument("-r", "--remove", action="store_true", help="remove the ~/.cache/WEB cache")
+    parser.add_argument("url", nargs="?", help="web video URL")
+    parser.add_argument("mpv_args", nargs=argparse.REMAINDER, help="arguments passed to mpv")
+    args = parser.parse_args()
+
+    if args.remove:
+        if args.download or args.url or args.mpv_args:
+            parser.error("-r cannot be combined with a URL or other options")
+        return remove_cache()
+
+    url = args.download or args.url
+    if not url:
+        parser.error("a URL is required (or use -r to remove the cache)")
+
+    command_exists(MPV)
+    command_exists(YTDLP)
+    if CHUNK_SIZE <= 0 or MAX_HEIGHT <= 0:
+        fail("WEB_CHUNK_MB and WEB_MAX_HEIGHT must be positive")
+
+    print("web: resolving range-capable streams...", file=sys.stderr)
+    metadata = resolve(url)
+    video_id = safe_name(str(metadata["id"]))
+    cache_dir = ROOT / video_id
+    stores = {}
+    types = {}
+    for name, stream in metadata["streams"].items():
+        format_id = safe_name(str(stream.get("format_id", name)))
+        store = ChunkStore(cache_dir / f"{name}-{format_id}", name, stream)
+        path = f"/{name}"
+        stores[path] = store
+        types[path] = content_type(stream, name == "audio")
+        print(
+            f"web: {name} {stream.get('height', '') or ''}p, "
+            f"{store.size / (1024 * 1024):.1f} MiB; downloading ahead in {CHUNK_SIZE // (1024 * 1024)} MiB chunks",
+            file=sys.stderr,
+        )
+
+    server = ProxyServer(stores, types)
+    server_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    server_thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+
+    if "/media" in stores:
+        media_url = f"{base}/media"
+        mpv_command = [MPV, "--no-ytdl", "--force-seekable=yes", media_url]
+    else:
+        video_url = f"{base}/video"
+        audio_url = f"{base}/audio"
+        mpv_command = [MPV, "--no-ytdl", "--force-seekable=yes", f"--audio-file={audio_url}", video_url]
+    mpv_command.extend(args.mpv_args)
+
+    if args.download:
+        exporter_environment = os.environ.copy()
+        exporter_environment["WEB_MAX_HEIGHT"] = str(MAX_HEIGHT)
+        print("web: MP4 download started in the background; playback uses the .bin cache", file=sys.stderr)
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--export-mp4", url],
+            env=exporter_environment,
+            start_new_session=True,
+        )
+
+    process = None
+    try:
+        process = subprocess.Popen(mpv_command)
+        return process.wait()
+    except KeyboardInterrupt:
+        if process:
+            process.terminate()
+        return 130
+    finally:
+        if process and process.poll() is None:
+            process.terminate()
+        server.shutdown()
+        server.server_close()
+        for store in stores.values():
+            store.stop()
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except BrokenPipeError:
+        raise SystemExit(1)

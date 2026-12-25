@@ -1,0 +1,8 @@
+[MIME Cache]
+inode/directory=scoria.desktop;union.desktop;
+text/csv=union.desktop;
+text/html=union.desktop;
+text/markdown=scoria.desktop;union.desktop;
+text/plain=union.desktop;
+x-scheme-handler/scoria=scoria.desktop;
+x-scheme-handler/union=union.desktop;

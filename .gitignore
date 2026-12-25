@@ -1,0 +1,44 @@
+# Secrets / personal
+**/id_*
+**/*.pem
+**/*.key
+**/known_hosts
+**/known_hosts.old
+**/service.json
+**/*secret*
+**/*token*
+**/.gnupg/
+**/.ssh/
+
+# Histories / state
+.bash_history
+.zsh_history
+**/*history
+**/recently-used.xbel*
+**/Trash/
+**/gvfs-metadata/
+
+# Caches / junk
+**/__pycache__/
+*.pyc
+**/.cache/
+**/Cache/
+**/GPUCache/
+**/Code Cache/
+**/DawnCache/
+**/Crash Reports/
+**/logs/
+*.log
+**/.zcompdump
+**/.zcompcache/
+**/node_modules/
+
+# Big app profile data (personal)
+dotfiles/.config/BraveSoftware/
+dotfiles/.config/Ferdium/
+dotfiles/.config/Freebuff/
+dotfiles/.config/freebuff-desktop/
+dotfiles/.config/Union/
+dotfiles/.config/craft-anything/
+dotfiles/.local/bin/union
+dotfiles/.local/bin/scoria

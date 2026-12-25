@@ -1,0 +1,3 @@
+#!/bin/sh
+# vau, the Union command, written by Set up Union (union runs it as Node). Safe to delete.
+ELECTRON_RUN_AS_NODE=1 exec '/home/mb41/.cache/union/union-0.15.0-217030732/union' '/home/mb41/.cache/union/union-0.15.0-217030732/resources/app/electron/shell/vau.mjs' "$@"

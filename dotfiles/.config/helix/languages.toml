@@ -1,0 +1,21 @@
+[[language]]
+name = "markdown"
+language-servers = ["markdown-oxide"]
+roots = [".moxide.toml"] # Use the vault as LSP root, not /home/mb41
+
+[language-server.markdown-oxide]
+required-root-patterns = [".moxide.toml"] # Only start inside a vault
+
+[language-server.tinymist]
+command = "tinymist"
+config = { preview.background.enabled = true, preview.background.args = [
+  "--data-plane-host=127.0.0.1:23635",
+  "--invert-colors=never",
+  "--open"
+] }
+
+[[language]]
+name = "typst"
+language-servers = ["tinymist"]
+formatter = { command = "typstyle" }
+auto-format = true

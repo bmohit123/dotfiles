@@ -1,0 +1,119 @@
+# Sioyek keybindings — Helix-style
+# Overrides the defaults in /usr/share/sioyek/keys.config.
+# Syntax:  command <key>     multi-key sequences are written together: gg, ge, zt
+# Reload without restarting:  :reload_config
+# Apply with:  :keys_user   (opens this file)
+
+# ---------- movement (Helix h/j/k/l) ----------
+move_left    h
+move_down    j
+move_up      k
+move_right   l
+
+# ---------- half / full page (Helix C-d C-u C-f C-b) ----------
+screen_down    <C-d>
+screen_up      <C-u>
+next_page      <C-f>
+previous_page  <C-b>
+move_down      <C-e>
+move_up        <C-y>
+
+# ---------- word motions, adapted to PDF sections ----------
+next_chapter  w
+prev_chapter  b
+
+# ---------- line edges (Helix 0 / $ / ^) ----------
+goto_left_smart   0
+goto_right_smart  $
+goto_top_of_page  ^
+
+# ---------- goto menu (Helix g...) ----------
+goto_beginning              gg
+goto_end                    ge
+goto_page_with_page_number  G
+goto_left_smart             gh
+goto_right_smart            gl
+goto_top_of_page            gs
+goto_toc                    gt
+
+# ---------- view alignment (Helix z...) ----------
+goto_top_of_page              zt
+goto_bottom_of_page           zb
+goto_top_of_page;screen_down  zz
+
+# ---------- jumplist (Helix C-o / C-i) ----------
+prev_state  <C-o>
+next_state  <C-i>
+
+# ---------- search ----------
+search  /
+search  ?
+# n / N already jump to next / previous search result
+
+# ---------- marks (vim/Helix friendly) ----------
+set_mark   m
+goto_mark  `
+
+# ---------- bookmarks (b is now prev_chapter, so add moved to B) ----------
+add_bookmark     B
+goto_bookmark    gb
+goto_bookmark_g  gB
+delete_bookmark  db
+
+# ---------- highlights (h is now move_left, so add moved to H) ----------
+add_highlight        H
+goto_highlight       <A-h>
+goto_highlight_g     gH
+delete_highlight     dh
+goto_next_highlight  gnh
+goto_prev_highlight  gNh
+
+# ---------- portals (kept on p) ----------
+portal         p
+goto_portal    gp
+delete_portal  dp
+edit_portal    P
+
+# ---------- keep j/k working in visual-mark mode (F7) ----------
+[r]move_visual_mark_down;[R]move_down  j
+[r]move_visual_mark_up;[R]move_up      k
+
+# ---------- links / smart jump / selection ----------
+open_link            f
+keyboard_smart_jump  F
+keyboard_select      v
+overview_definition  L
+goto_definition      <C-]>
+portal_to_definition ]
+
+# ---------- zoom / rotate ----------
+zoom_in                  +
+zoom_out                 -
+fit_to_page_width        =
+fit_to_page_width_smart  <f10>
+rotate_clockwise         r
+rotate_counterclockwise  R
+
+# ---------- reload (for typst watch: press after each rebuild) ----------
+reload_no_flicker  <C-r>
+
+# ---------- misc / modes ----------
+open_document             o
+open_prev_doc             O
+copy                      <C-c>
+command                   :
+toggle_dark_mode          D
+toggle_fullscreen         <f11>
+toggle_presentation_mode  <f5>
+toggle_mouse_drag_mode    <f6>
+toggle_visual_scroll      <f7>
+toggle_synctex            <f4>
+toggle_highlight          <f1>
+new_window                <C-t>
+close_window              <C-w>
+quit                      q
+
+search_url_s https://www.google.com/search?q=
+search_url_g https://www.google.com/search?q=
+search_url_d https://duckduckgo.com/?q=
+search_url_b https://search.brave.com/search?q=

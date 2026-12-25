@@ -1,0 +1,20 @@
+{
+  "settings.time_format.label": "Time format",
+  "settings.time_format.description": "Noctalia time format, for example {:%I:%M:%S %p} for 12-hour time or {:%H:%M} for 24-hour time.",
+  "settings.font_size.label": "Font size",
+  "settings.font_size.description": "Clock text size in pixels.",
+  "settings.font_family.label": "Font family",
+  "settings.font_family.description": "Installed font family name. Leave empty to use the bar's default font.",
+  "settings.font_weight.label": "Font weight",
+  "settings.font_weight.description": "thin, extralight, light, normal, medium, semibold, bold, extrabold, or heavy.",
+  "settings.color.label": "Text color",
+  "settings.color.description": "Palette role token such as on_surface or primary, or a hex color such as #rrggbb.",
+  "settings.align.label": "Align",
+  "settings.align.description": "Cross-axis alignment: start, center, end, or stretch.",
+  "settings.justify.label": "Justify",
+  "settings.justify.description": "Main-axis alignment: start, center, end, or space_between.",
+  "settings.update_interval_ms.label": "Update interval (ms)",
+  "settings.update_interval_ms.description": "How often the clock redraws. 250 ms keeps seconds smooth; use 1000 ms without seconds.",
+  "settings.restack_delay_seconds.label": "Raise-above-bar delay (s)",
+  "settings.restack_delay_seconds.description": "Seconds after login before the clock layer is hidden and shown again so it draws above the bar."
+}

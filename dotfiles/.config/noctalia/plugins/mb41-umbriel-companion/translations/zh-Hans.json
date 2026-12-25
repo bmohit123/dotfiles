@@ -1,0 +1,104 @@
+{
+  "error": {
+    "stream_failed": "无法启动 `umbriel subscribe workspaces`。"
+  },
+  "layout": {
+    "dwindle": "Dwindle",
+    "master": "Master",
+    "scrolling": "Scrolling",
+    "unknown": "未知"
+  },
+  "notify": {
+    "action_failed": "Umbriel 拒绝了 {action}"
+  },
+  "panel": {
+    "center_column": "居中列",
+    "center_window": "居中浮动窗口",
+    "float": "切换浮动",
+    "fullscreen": "切换全屏",
+    "master_count": "主窗口数量",
+    "master_decrease": "将底部主窗口移动到堆叠区",
+    "master_increase": "将顶部堆叠窗口移动到主区",
+    "maximize": "切换最大化",
+    "move_column": "将列移动到此处",
+    "move_window": "将窗口移动到此处",
+    "no_workspace": "没有焦点工作区。",
+    "no_workspaces": "未报告工作区。",
+    "pin": "切换固定",
+    "row_tooltip": "左键点击切换，右键执行移动操作",
+    "settings": "插件设置",
+    "switch": "切换到此工作区",
+    "target": "焦点工作区",
+    "unavailable": "Umbriel 未运行，或 umbriel 命令不在 PATH 中。",
+    "width": "宽度",
+    "width_tooltip": "设置宽度为 {percent}%",
+    "window_section": "焦点窗口",
+    "workspaces": "工作区"
+  },
+  "settings": {
+    "align": {
+      "description": "Cross-axis alignment: start, center, end, or stretch.",
+      "label": "Align"
+    },
+    "color": {
+      "description": "Palette role token such as primary or on_surface, or a hex color such as #rrggbb.",
+      "label": "Text color"
+    },
+    "font_size": {
+      "description": "Label text size in pixels.",
+      "label": "Font size"
+    },
+    "font_weight": {
+      "description": "thin, extralight, light, normal, medium, semibold, bold, extrabold, or heavy.",
+      "label": "Font weight"
+    },
+    "gap": {
+      "description": "Space between child elements, in pixels.",
+      "label": "Gap"
+    },
+    "justify": {
+      "description": "Main-axis alignment: start, center, end, or space_between.",
+      "label": "Justify"
+    },
+    "label_prefix": {
+      "description": "Text placed before every label, such as [.",
+      "label": "Prefix"
+    },
+    "label_suffix": {
+      "description": "Text placed after every label, such as ].",
+      "label": "Suffix"
+    },
+    "layout_labels": {
+      "description": "Map Umbriel layout names to the text shown in the bar. Unlisted layouts are shown unchanged.",
+      "label": "Layout labels"
+    },
+    "max_lines": {
+      "description": "Maximum number of text lines before the label is clipped.",
+      "label": "Maximum lines"
+    },
+    "scratchpad_label": {
+      "description": "Text shown while a visible scratchpad window is open.",
+      "label": "Scratchpad label"
+    },
+    "scroll_cycles_layout": {
+      "description": "滚动小组件循环切换焦点工作区的 Scrolling、Dwindle 和 Master 布局。",
+      "label": "滚动切换布局"
+    },
+    "unknown_label": {
+      "description": "Text shown briefly before the first Umbriel event arrives.",
+      "label": "Unknown label"
+    }
+  },
+  "submap": {
+    "default": "默认"
+  },
+  "title": "Umbriel",
+  "tooltip": {
+    "layout": "布局",
+    "submap": "Submap",
+    "waiting": "等待工作区事件流",
+    "waiting_submap": "等待 Submap 事件流",
+    "workspace": "工作区",
+    "scratchpad": "Scratchpad"
+  }
+}

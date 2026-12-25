@@ -1,0 +1,820 @@
+#!/usr/bin/env python3
+
+"""
+sort_playlist - assign sequential numbers to files so they form a playlist.
+
+USAGE
+-----
+    sort_playlist                      # current directory
+    sort_playlist ~/Courses/Python     # a specific folder
+    sort_playlist -R ~/Courses         # every sub-folder separately
+    sort_playlist --dry-run .          # preview only
+    sort_playlist --check .            # is this folder already sorted?
+    sort_playlist --undo .             # undo the last run in this folder
+    sort_playlist --sort natural .     # lesson2 before lesson10
+    sort_playlist --music ~/Music      # audio only, natural order
+    sort_playlist --only '*.mp4' .
+    sort_playlist --start 10 --width 3 .
+    sort_playlist --ignore '*sample*' .
+    sort_playlist --json .             # machine-readable plan
+
+OPTIONS
+-------
+    -R, --recursive       process every sub-folder as its own playlist
+    -n, --dry-run         show what would happen without renaming
+    -y, --yes             skip the confirmation prompt
+    --check               report whether files are already numbered correctly
+    --undo                restore the names from the last run in this folder
+    --start N             first number to use (default: 1)
+    --width N             minimum number of digits (default: 2)
+    --sort MODE           mtime | ctime | name | natural | size (default: mtime)
+    --music               audio files only, sorted naturally by name
+    --reverse             invert the chosen order
+    --separator TEXT      text between number and name (default: " - ")
+    --only PATTERN        only include files matching a shell pattern
+    --ignore PATTERN      skip files matching a shell pattern
+    --json                print the plan as JSON (implies --dry-run)
+
+SORT MODES (--sort)
+-------------------
+mtime
+    Modification time: when the file's contents last changed. For a
+    downloaded file this is normally when the download finished. This is
+    the default because it approximates the order in which files arrived.
+
+ctime
+    Change time: when the file's metadata last changed (permissions,
+    owner, group, or name). On Linux this is NOT the creation time.
+    Renaming a file updates its ctime, so ctime is unstable for playlists
+    and is usually a poor choice unless you know exactly why you need it.
+
+name
+    Plain case-insensitive alphabetical order by filename. Digits are
+    compared as text, so "lesson10" comes before "lesson2".
+
+natural
+    Case-insensitive alphabetical order that compares runs of digits as
+    numbers: "lesson2" comes before "lesson10". This is usually the best
+    choice for music, courses, and numbered episodes.
+
+size
+    Smallest file first. Files with the same size are ordered naturally
+    by name. Useful for finding short clips or checking download sizes.
+
+--reverse flips whichever order --sort selected. For example,
+--sort natural --reverse puts the last episode first.
+
+MUSIC MODE (--music)
+--------------------
+--music includes only audio files (.mp3, .flac, .m4a, .ogg, .opus, .wav,
+and more) and sorts them naturally by name. It is the same as combining
+a filename filter with --sort natural, but easier to type.
+
+For other filters use --only and --ignore with shell patterns, e.g.
+--only '*.mp4' or --ignore '*sample*'. They can be repeated.
+
+WHAT IT DOES
+------------
+1. Finds regular files in the target folder.
+2. Skips this script, temporary files, and anything matching --ignore.
+3. Orders the remaining files (oldest first by default).
+4. Removes an existing numeric prefix such as "03 - ".
+5. Assigns a new sequential number.
+6. Moves files through temporary names to avoid collisions.
+7. Shows the complete plan before changing anything.
+8. Asks for confirmation unless --yes is given.
+
+Every successful run is remembered, so `sort_playlist --undo FOLDER`
+restores the previous names.
+
+Requires only Python 3; no ffprobe or third-party packages.
+
+EXIT STATUS
+-----------
+    0   Success, nothing to do, or already sorted.
+    1   A problem prevented renaming, or --check found unsorted files.
+    2   Usage error.
+    130 Interrupted by the user.
+"""
+
+import argparse
+import fnmatch
+import os
+import sys
+
+
+NUMBER_WIDTH = 2
+TEMP_PREFIX = ".__renaming_"
+DEFAULT_SEPARATOR = " - "
+
+AUDIO_EXTENSIONS = {
+    ".aac", ".aiff", ".alac", ".ape", ".flac", ".m4a", ".m4b",
+    ".mp3", ".oga", ".ogg", ".opus", ".wav", ".wma", ".wv",
+}
+
+
+def clean_filename(filename):
+    """Remove a leading numeric prefix such as ``03 - `` from a filename."""
+
+    index = 0
+
+    while index < len(filename) and filename[index].isdigit():
+        index += 1
+
+    if index == 0:
+        return filename
+
+    rest = filename[index:].lstrip()
+
+    if not rest.startswith("-"):
+        return filename
+
+    cleaned = rest[1:].strip()
+
+    return cleaned or filename
+
+
+def natural_key(text):
+    """Sort key that treats digit runs as numbers (lesson2 < lesson10)."""
+
+    parts = []
+    number = ""
+
+    for char in text.casefold():
+        if char.isdigit():
+            number += char
+
+        else:
+            if number:
+                parts.append((0, int(number)))
+                number = ""
+
+            parts.append((1, char))
+
+    if number:
+        parts.append((0, int(number)))
+
+    return tuple(parts)
+
+
+def is_audio(name):
+    """Return True when a filename has a known audio extension."""
+
+    return os.path.splitext(name)[1].lower() in AUDIO_EXTENSIONS
+
+
+def find_files(folder, ignore, only, exclude, audio_only):
+    """Return regular files in a folder after applying the filters."""
+
+    found = []
+
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not entry.is_file():
+                continue
+
+            name = entry.name
+
+            if name in exclude or name.startswith(TEMP_PREFIX):
+                continue
+
+            if audio_only and not is_audio(name):
+                continue
+
+            if any(fnmatch.fnmatch(name, pattern) for pattern in ignore):
+                continue
+
+            if only and not any(fnmatch.fnmatch(name, pattern) for pattern in only):
+                continue
+
+            found.append(entry.path)
+
+    return found
+
+
+def order_files(files, mode, reverse):
+    """Sort files by the requested key, skipping unreadable metadata."""
+
+    def key(path):
+        name = os.path.basename(path)
+
+        if mode == "name":
+            return (name.casefold(),)
+
+        if mode == "natural":
+            return (natural_key(name),)
+
+        stat = os.stat(path)
+
+        if mode == "ctime":
+            return (stat.st_ctime, natural_key(name))
+
+        if mode == "size":
+            return (stat.st_size, natural_key(name))
+
+        return (stat.st_mtime, natural_key(name))
+
+    ordered = []
+
+    for path in files:
+        try:
+            ordered.append((key(path), path))
+
+        except OSError as error:
+            print(f"Skipping {path}: {error}", file=sys.stderr)
+
+    ordered.sort(key=lambda pair: pair[0], reverse=reverse)
+
+    return [path for _, path in ordered]
+
+
+def preferred_number_width(count, start, requested):
+    """Choose a number width wide enough for the whole collection."""
+
+    return max(requested, len(str(start + count - 1)))
+
+
+def prepare_names(files, width, separator, start):
+    """Build ``(old_path, cleaned_name, new_name)`` tuples."""
+
+    prepared = []
+
+    for offset, path in enumerate(files):
+        cleaned = clean_filename(os.path.basename(path))
+        number = start + offset
+        new_name = f"{number:0{width}d}{separator}{cleaned}"
+        prepared.append((path, cleaned, new_name))
+
+    return prepared
+
+
+def find_collisions(folder, prepared):
+    """Return planned names that would overwrite an unrelated file."""
+
+    being_renamed = {os.path.basename(old) for old, _, _ in prepared}
+    planned = {new_name for _, _, new_name in prepared}
+
+    collisions = []
+
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            if not entry.is_file():
+                continue
+
+            if entry.name in being_renamed:
+                continue
+
+            if entry.name in planned:
+                collisions.append(entry.name)
+
+    if len(planned) != len(prepared):
+        collisions.append("<duplicate planned names>")
+
+    return sorted(set(collisions))
+
+
+def show_preview(plans):
+    """Display the names that will be assigned."""
+
+    print("\nFiles will be renamed in this order:\n")
+
+    for folder, prepared in plans:
+        if len(plans) > 1:
+            print(f"[{folder}]")
+
+        for old, _, new_name in prepared:
+            old_name = os.path.basename(old)
+
+            if old_name == new_name:
+                print(f"  {new_name}  (unchanged)")
+
+            else:
+                print(f"  {old_name}  ->  {new_name}")
+
+        if len(plans) > 1:
+            print()
+
+
+def apply_renames(folder, pairs):
+    """Rename ``(old_name, new_name)`` pairs using a temporary stage.
+
+    If any step fails, the files already moved are put back.
+    """
+
+    temporary_files = []
+    finished_files = []
+
+    try:
+        for index, (old_name, _) in enumerate(pairs):
+            temporary_path = os.path.join(
+                folder,
+                f"{TEMP_PREFIX}{os.getpid()}_{index:06d}__",
+            )
+
+            os.rename(os.path.join(folder, old_name), temporary_path)
+            temporary_files.append((temporary_path, old_name))
+
+        for (temporary_path, _), (_, new_name) in zip(temporary_files, pairs):
+            final_path = os.path.join(folder, new_name)
+            os.rename(temporary_path, final_path)
+            finished_files.append((final_path, temporary_path))
+
+    except BaseException:
+        # Put final names back into temporary names.
+        for final_path, temporary_path in reversed(finished_files):
+            try:
+                os.rename(final_path, temporary_path)
+            except OSError:
+                pass
+
+        # Put temporary names back into their original names.
+        for temporary_path, old_name in reversed(temporary_files):
+            try:
+                if os.path.exists(temporary_path):
+                    os.rename(temporary_path, os.path.join(folder, old_name))
+            except OSError:
+                pass
+
+        raise
+
+
+def rename_files(folder, prepared):
+    """Rename the prepared files and return the pairs that changed."""
+
+    pairs = [
+        (os.path.basename(old), new_name)
+        for old, _, new_name in prepared
+        if os.path.basename(old) != new_name
+    ]
+
+    if pairs:
+        apply_renames(folder, pairs)
+
+    return pairs
+
+
+def state_path():
+    """Return the path of the undo-state file."""
+
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+
+    return os.path.join(base, "sort_playlist", "undo.json")
+
+
+def load_state():
+    """Read the undo-state file, returning an empty dict on failure."""
+
+    import json
+
+    try:
+        with open(state_path(), encoding="utf-8") as handle:
+            data = json.load(handle)
+
+    except (OSError, ValueError):
+        return {}
+
+    return data if isinstance(data, dict) else {}
+
+
+def save_state(state):
+    """Write the undo-state file."""
+
+    import json
+
+    path = state_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(state, handle, indent=2)
+
+
+def remember_run(folder, pairs):
+    """Remember the renames performed in a folder for --undo."""
+
+    state = load_state()
+    state[os.path.realpath(folder)] = {
+        "renames": [list(pair) for pair in pairs],
+    }
+
+    try:
+        save_state(state)
+
+    except OSError as error:
+        print(f"Warning: could not save undo record: {error}", file=sys.stderr)
+
+
+def confirm(prompt="\nContinue? [y/N]: "):
+    """Ask a yes/no question, treating end-of-input as "no"."""
+
+    try:
+        return input(prompt).strip().lower() in {"y", "yes"}
+
+    except EOFError:
+        print()
+        return False
+
+
+def undo_last(folder, dry_run, yes):
+    """Restore the names saved by the last successful run in a folder."""
+
+    state = load_state()
+    key = os.path.realpath(folder)
+    record = state.get(key)
+
+    if not record or not record.get("renames"):
+        print(f"No undo record for {os.path.abspath(folder)}.", file=sys.stderr)
+        return 1
+
+    renames = [tuple(pair) for pair in record["renames"]]
+    pairs = [(new_name, old_name) for old_name, new_name in renames]
+
+    new_names = {new_name for _, new_name in renames}
+    missing = []
+    collisions = []
+
+    for old_name, new_name in renames:
+        if not os.path.exists(os.path.join(folder, new_name)):
+            missing.append(new_name)
+
+        elif os.path.exists(os.path.join(folder, old_name)) and old_name not in new_names:
+            collisions.append(old_name)
+
+    if missing or collisions:
+        print("Cannot undo:", file=sys.stderr)
+
+        for name in missing:
+            print(f"  missing: {name}", file=sys.stderr)
+
+        for name in collisions:
+            print(f"  would overwrite: {name}", file=sys.stderr)
+
+        return 1
+
+    print(f"Will restore {len(pairs)} files in {folder}:\n")
+
+    for new_name, old_name in pairs:
+        print(f"  {new_name}  ->  {old_name}")
+
+    if dry_run:
+        print("\nDry run: no files were renamed.")
+        return 0
+
+    if not yes and not confirm():
+        print("Cancelled.")
+        return 0
+
+    apply_renames(folder, pairs)
+
+    del state[key]
+
+    try:
+        save_state(state)
+
+    except OSError as error:
+        print(f"Warning: could not update undo record: {error}", file=sys.stderr)
+
+    print(f"\n✓ Restored {len(pairs)} files.")
+    return 0
+
+
+def gather_plans(
+    directory,
+    recursive,
+    ignore,
+    only,
+    exclude,
+    audio_only,
+    sort_mode,
+    reverse,
+    width,
+    separator,
+    start,
+):
+    """Collect one rename plan per folder."""
+
+    folders = [directory]
+
+    if recursive:
+        for root, dirs, _ in os.walk(directory):
+            dirs.sort()
+
+            for name in dirs:
+                folders.append(os.path.join(root, name))
+
+        folders[1:] = sorted(folders[1:], key=str.casefold)
+
+    plans = []
+
+    for folder in folders:
+        files = find_files(folder, ignore, only, exclude, audio_only)
+
+        if not files:
+            continue
+
+        ordered = order_files(files, sort_mode, reverse)
+
+        if not ordered:
+            continue
+
+        folder_width = preferred_number_width(len(ordered), start, width)
+        prepared = prepare_names(ordered, folder_width, separator, start)
+
+        plans.append((folder, prepared))
+
+    return plans
+
+
+def build_plan(plans):
+    """Return the machine-readable version of the rename plans."""
+
+    return {
+        "folders": [
+            {
+                "folder": folder,
+                "files": [
+                    {
+                        "old": os.path.basename(old),
+                        "new": new_name,
+                        "changed": os.path.basename(old) != new_name,
+                    }
+                    for old, _, new_name in prepared
+                ],
+            }
+            for folder, prepared in plans
+        ],
+        "total": sum(len(prepared) for _, prepared in plans),
+    }
+
+
+def parse_args(argv):
+    """Parse command-line arguments."""
+
+    parser = argparse.ArgumentParser(
+        prog="sort_playlist",
+        description="Assign sequential numbers to files so they form a playlist.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "SORT MODES (--sort):\n"
+            "  mtime     modification time; when the contents last changed\n"
+            "            (default; for downloads this is when it finished)\n"
+            "  ctime     metadata change time; NOT creation time on Linux,\n"
+            "            and renaming a file updates it\n"
+            "  name      plain case-insensitive alphabetical order\n"
+            "  natural   alphabetical, but digit runs are compared as numbers\n"
+            "            (lesson2 comes before lesson10)\n"
+            "  size      smallest file first; ties are ordered naturally\n"
+            "\n"
+            "MUSIC MODE (--music):\n"
+            "  Includes only audio files (.mp3, .flac, .m4a, .ogg, .opus,\n"
+            "  .wav, ...) and sorts them naturally by name.\n"
+            "  For other filters use --only and --ignore with shell patterns.\n"
+            "\n"
+            "  --reverse flips the order chosen by --sort.\n"
+            "  --json implies --dry-run and prints no normal report.\n"
+            "\n"
+            "examples:\n"
+            "  sort_playlist\n"
+            "  sort_playlist -R ~/Courses/Python\n"
+            "  sort_playlist --dry-run --sort natural\n"
+            "  sort_playlist --music ~/Music/English\n"
+            "  sort_playlist --only '*.mp4' .\n"
+            "  sort_playlist --check .\n"
+            "  sort_playlist --undo .\n"
+            "  sort_playlist --start 10 --width 3\n"
+        ),
+    )
+
+    parser.add_argument(
+        "directory",
+        nargs="?",
+        default=".",
+        metavar="DIRECTORY",
+        help="folder to process (default: the current directory)",
+    )
+    parser.add_argument(
+        "-R", "--recursive",
+        action="store_true",
+        help="process every sub-folder as its own playlist",
+    )
+    parser.add_argument(
+        "-n", "--dry-run",
+        action="store_true",
+        help="show the planned names without renaming anything",
+    )
+    parser.add_argument(
+        "-y", "--yes",
+        action="store_true",
+        help="skip the confirmation prompt",
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="report whether the current numbering is already correct; changes nothing",
+    )
+    parser.add_argument(
+        "--undo",
+        action="store_true",
+        help="restore the names saved by the last successful run in this folder",
+    )
+    parser.add_argument(
+        "--start",
+        type=int,
+        default=1,
+        metavar="N",
+        help="first number to use (default: 1)",
+    )
+    parser.add_argument(
+        "--width",
+        type=int,
+        default=NUMBER_WIDTH,
+        metavar="N",
+        help=f"minimum number of digits, e.g. 3 gives 001 (default: {NUMBER_WIDTH})",
+    )
+    parser.add_argument(
+        "--sort",
+        choices=("mtime", "ctime", "name", "natural", "size"),
+        default=None,
+        help="order used to number files; see SORT MODES below (default: mtime)",
+    )
+    parser.add_argument(
+        "--music",
+        action="store_true",
+        help="audio files only, sorted naturally by name (see MUSIC MODE below)",
+    )
+    parser.add_argument(
+        "--reverse",
+        action="store_true",
+        help="reverse the order selected by --sort",
+    )
+    parser.add_argument(
+        "--separator",
+        default=DEFAULT_SEPARATOR,
+        metavar="TEXT",
+        help=f"text between the number and the name (default: {DEFAULT_SEPARATOR!r})",
+    )
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="PATTERN",
+        help="include only files matching this shell pattern; may be repeated",
+    )
+    parser.add_argument(
+        "--ignore",
+        action="append",
+        default=[],
+        metavar="PATTERN",
+        help="skip files matching this shell pattern; may be repeated",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="print the plan as JSON and do not rename anything",
+    )
+
+    args = parser.parse_args(argv)
+
+    if args.start < 0:
+        parser.error("--start must not be negative")
+
+    if args.width < 1:
+        parser.error("--width must be at least 1")
+
+    if args.check and args.undo:
+        parser.error("--check and --undo cannot be used together")
+
+    return args
+
+
+def main(argv=None):
+    """Run the sorting operation."""
+
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+
+    directory = os.path.expanduser(args.directory)
+
+    if not os.path.isdir(directory):
+        print(f"Error: not a directory: {args.directory}", file=sys.stderr)
+        return 1
+
+    if args.undo:
+        return undo_last(directory, args.dry_run, args.yes)
+
+    exclude = {
+        os.path.basename(__file__),
+        os.path.basename(os.path.realpath(__file__)),
+    }
+
+    audio_only = args.music
+    sort_mode = args.sort or ("natural" if args.music else "mtime")
+
+    plans = gather_plans(
+        directory=directory,
+        recursive=args.recursive,
+        ignore=args.ignore,
+        only=args.only,
+        exclude=exclude,
+        audio_only=audio_only,
+        sort_mode=sort_mode,
+        reverse=args.reverse,
+        width=args.width,
+        separator=args.separator,
+        start=args.start,
+    )
+
+    if args.json:
+        import json
+
+        print(json.dumps(build_plan(plans), indent=2))
+        return 0
+
+    if not plans:
+        print("No files found.")
+        return 0
+
+    # Refuse to run if any planned name would overwrite a file that is
+    # not part of this rename operation.
+    problems = []
+
+    for folder, prepared in plans:
+        for collision in find_collisions(folder, prepared):
+            problems.append(f"{folder} / {collision}")
+
+    if problems:
+        print(
+            "Aborted: these names would overwrite existing files that "
+            "are not being renamed:",
+            file=sys.stderr,
+        )
+
+        for problem in problems:
+            print(f"  {problem}", file=sys.stderr)
+
+        print(
+            "Hint: use --ignore to exclude those files, or rename them first.",
+            file=sys.stderr,
+        )
+        return 1
+
+    total = sum(len(prepared) for _, prepared in plans)
+
+    if args.check:
+        changes = [
+            (os.path.basename(old), new_name)
+            for _, prepared in plans
+            for old, _, new_name in prepared
+            if os.path.basename(old) != new_name
+        ]
+
+        if not changes:
+            print(f"Already sorted: {total} files.")
+            return 0
+
+        print(f"Needs sorting: {len(changes)} of {total} files.")
+
+        for old_name, new_name in changes:
+            print(f"  {old_name}  ->  {new_name}")
+
+        return 1
+
+    show_preview(plans)
+
+    if args.dry_run:
+        print(f"Dry run: no files were renamed ({total} planned).")
+        return 0
+
+    if not args.yes and not confirm():
+        print("Cancelled.")
+        return 0
+
+    changed = 0
+
+    for folder, prepared in plans:
+        if len(plans) > 1:
+            print(f"\n[{folder}]")
+
+        pairs = rename_files(folder, prepared)
+        changed += len(pairs)
+
+        if pairs:
+            remember_run(folder, pairs)
+
+            for _, new_name in pairs:
+                print(f"  -> {new_name}")
+
+    if changed:
+        print(f"\n✓ Done! Sorted {changed} files.")
+
+    else:
+        print("\nNothing to rename; the files are already in order.")
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+
+    except KeyboardInterrupt:
+        print("\nInterrupted.", file=sys.stderr)
+        raise SystemExit(130)

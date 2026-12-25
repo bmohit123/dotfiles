@@ -1,0 +1,572 @@
+#!/usr/bin/env python3
+"""
+One-script dotfiles backup + restore tool.
+
+Shared config means: add/remove a path in INCLUDE once, and both sync and restore use it.
+
+Usage:
+  python3 scripts/dotfiles.py sync [--dry-run] [--no-prune] [-v]
+  python3 scripts/dotfiles.py restore [--dry-run] [--only-missing] [--path .config/kitty] [-v]
+  python3 scripts/dotfiles.py list
+  python3 scripts/dotfiles.py status
+
+Compatibility wrappers:
+  scripts/sync_dotfiles.py
+  scripts/restore_dotfiles.py
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import os
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+
+HOME = Path.home()
+REPO_ROOT = Path(__file__).resolve().parents[1]
+BACKUP_ROOT = REPO_ROOT / "dotfiles"  # mirrors $HOME
+
+# =========================
+# SHARED BACKUP CONFIG
+# =========================
+# Add/remove items here. Both sync and restore read this same list.
+# Paths are relative to $HOME.
+INCLUDE = [
+    # Shell / env
+    ".bashrc",
+    ".profile",
+    ".nvidia-settings-rc",
+    ".config/bash",
+    ".config/zsh",
+    ".config/fish",
+    ".config/environment.d",
+    ".config/git/config",
+    ".config/npm/npmrc",
+    ".config/user-dirs.dirs",
+    ".config/user-dirs.locale",
+
+    # Terminal / editor / CLI tools
+    ".config/alacritty",
+    ".config/kitty",
+    ".config/wezterm",
+    ".config/helix",
+    ".config/zed/settings.json",
+    ".config/zed/settings_backup.json",
+    ".config/zed/themes",
+    ".config/zed/keymap.json",
+    ".config/zed/tasks.json",
+    ".config/opencode/cli.json",
+    ".config/opencode/contexts.md",
+    ".config/opencode/themes",
+    ".config/btop",
+    ".config/cava",
+    ".config/fastfetch",
+    ".config/yazi",
+    ".config/fzf",
+    ".config/lsd",
+    ".config/thefuck",
+    ".config/bat",
+
+    # Desktop / theming / apps (config only)
+    ".config/gtk-3.0",
+    ".config/gtk-4.0",
+    ".config/qt5ct",
+    ".config/qt6ct",
+    ".config/fontconfig",
+    ".config/kdeglobals",
+    ".config/mimeapps.list",
+    ".config/autostart",
+    ".config/noctalia",
+    ".config/nwg-look",
+    ".config/xsettingsd",
+    ".config/flameshot",
+    ".config/faugus-launcher",
+
+    # App configs worth keeping (small)
+    ".config/mpv",
+    ".config/zathura",
+    ".config/sioyek",
+    ".config/shelly",
+    ".config/winc",
+    ".config/scoria",
+    ".config/luciole",
+    ".config/umbriel",
+    ".config/keepassxc/keepassxc.ini",
+
+    # Local user data/scripts
+    ".local/bin",
+    ".local/share/applications",
+    ".local/share/color-schemes",
+    ".local/share/fonts",
+    ".local/share/craft-fonts",
+    ".local/share/noctalia",
+]
+
+# Exclusions apply during sync (so secrets/junk don't enter backup).
+EXCLUDE_PATTERNS = [
+    # secrets / keys
+    ".ssh/*",
+    ".gnupg/*",
+    "**/id_*",
+    "**/*.pem",
+    "**/*.key",
+    "**/*secret*",
+    "**/*token*",
+    "**/service.json",
+    "**/known_hosts*",
+    "**/.env",
+    "**/.env.*",
+
+    # noisy/state
+    "**/.bash_history",
+    "**/.zsh_history",
+    "**/*history",
+    "**/.zcompdump",
+    "**/.zcompcache/*",
+    "**/recently-used.xbel*",
+    "**/Trash/*",
+    "**/gvfs-metadata/*",
+    "**/*.log",
+    "**/logs/*",
+    "**/Cache/*",
+    "**/GPUCache/*",
+    "**/Code Cache/*",
+    "**/DawnCache/*",
+    "**/Crash Reports/*",
+    "**/__pycache__/*",
+    "**/*.pyc",
+    "**/node_modules/*",
+    "**/.git/*",
+    "**/.git",
+
+    # browser/app-profile junk / personal backups
+    "**/Singleton*",
+    "**/LOCK",
+    "**/lock",
+    "**/*.lock",
+    "**/Cookies*",
+    "**/Login Data*",
+    "**/Web Data*",
+    "**/History*",
+    "**/Sessions/*",
+    "**/Session Storage/*",
+    "**/Local Storage/*",
+    "**/IndexedDB/*",
+    ".local/share/noctalia/brave-theme/backups/*",
+
+    # removed/unwanted
+    "~/.local/bin/union"
+    "~/.local/bin/scoria"
+]
+
+MAX_FILE_SIZE_MB = 402
+
+
+@dataclass
+class Stats:
+    copied: int = 0
+    updated: int = 0
+    unchanged: int = 0
+    skipped: int = 0
+    removed: int = 0
+    bytes_copied: int = 0
+
+
+def human_bytes(n: int) -> str:
+    units = ["B", "KB", "MB", "GB"]
+    v = float(n)
+    for u in units:
+        if v < 1024 or u == units[-1]:
+            return f"{v:.1f}{u}" if u != "B" else f"{int(v)}B"
+        v /= 1024
+    return f"{n}B"
+
+
+def rel_to_home(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(HOME.resolve()))
+    except Exception:
+        return str(path)
+
+
+def is_excluded(rel_posix: str) -> bool:
+    name = Path(rel_posix).name
+    for pat in EXCLUDE_PATTERNS:
+        if fnmatch.fnmatch(rel_posix, pat) or fnmatch.fnmatch(name, pat):
+            return True
+    return False
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def same_file(src: Path, dst: Path) -> bool:
+    if not dst.exists() or not dst.is_file():
+        return False
+    ss = src.stat()
+    ds = dst.stat()
+    if ss.st_size != ds.st_size:
+        return False
+    if int(ss.st_mtime) == int(ds.st_mtime):
+        # mtime can be preserved by copy2; treat as same only when sizes match and mtimes match
+        return True
+    return sha256(src) == sha256(dst)
+
+
+def same_content(src: Path, dst: Path) -> bool:
+    if not dst.exists() or not dst.is_file():
+        return False
+    ss = src.stat()
+    ds = dst.stat()
+    if ss.st_size != ds.st_size:
+        return False
+    return sha256(src) == sha256(dst)
+
+
+def iter_source_files(src: Path):
+    if src.is_file() or (src.is_symlink() and src.exists() and src.is_file()):
+        yield src
+        return
+    if not src.is_dir():
+        return
+    for root, dirs, files in os.walk(src, followlinks=False):
+        root_path = Path(root)
+        pruned = []
+        for d in dirs:
+            p = root_path / d
+            rel = rel_to_home(p)
+            if is_excluded(rel + "/") or is_excluded(rel):
+                continue
+            pruned.append(d)
+        dirs[:] = pruned
+        for name in files:
+            yield root_path / name
+
+
+def copy_file(src: Path, dst: Path, *, dry_run: bool, stats: Stats, label: str) -> str:
+    if is_excluded(label):
+        stats.skipped += 1
+        return f"skip    {label} (excluded)"
+    try:
+        size = src.stat().st_size
+    except OSError as e:
+        stats.skipped += 1
+        return f"skip    {label} ({e})"
+    if size > MAX_FILE_SIZE_MB * 1024 * 1024:
+        stats.skipped += 1
+        return f"skip    {label} (> {MAX_FILE_SIZE_MB}MB)"
+
+    existed = dst.exists()
+    if same_file(src, dst):
+        stats.unchanged += 1
+        return f"same    {label}"
+
+    action = "update" if existed else "copy"
+    if not dry_run:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        if dst.exists() or dst.is_symlink():
+            if dst.is_dir() and not dst.is_symlink():
+                shutil.rmtree(dst)
+            else:
+                dst.unlink()
+        shutil.copy2(src, dst)
+    if existed:
+        stats.updated += 1
+    else:
+        stats.copied += 1
+    stats.bytes_copied += size
+    return f"{action:7} {label}"
+
+
+# ---------- sync ----------
+
+def sync_one(item: str, *, dry_run: bool, stats: Stats) -> list[str]:
+    src = HOME / item
+    logs: list[str] = []
+    if not src.exists():
+        logs.append(f"miss    {item} (not found on system)")
+        return logs
+
+    if src.is_file():
+        dst = BACKUP_ROOT / item
+        logs.append(copy_file(src, dst, dry_run=dry_run, stats=stats, label=rel_to_home(src)))
+        return logs
+
+    for f in iter_source_files(src):
+        try:
+            rel = f.resolve().relative_to(HOME.resolve())
+        except Exception:
+            rel = Path(item) / f.name
+        dst = BACKUP_ROOT / rel
+        label = rel_to_home(f)
+        if f.is_symlink() and not f.exists():
+            stats.skipped += 1
+            logs.append(f"skip    {label} (broken symlink)")
+            continue
+        if f.is_symlink():
+            real = f.resolve()
+            if real.is_file():
+                logs.append(copy_file(real, dst, dry_run=dry_run, stats=stats, label=label))
+            else:
+                stats.skipped += 1
+                logs.append(f"skip    {label} (symlink)")
+            continue
+        if not f.is_file():
+            continue
+        logs.append(copy_file(f, dst, dry_run=dry_run, stats=stats, label=label))
+    return logs
+
+
+def prune_deleted(*, dry_run: bool, stats: Stats) -> list[str]:
+    logs: list[str] = []
+    if not BACKUP_ROOT.exists():
+        return logs
+
+    wanted: set[Path] = set()
+    for item in INCLUDE:
+        src = HOME / item
+        if not src.exists():
+            continue
+        if src.is_file():
+            rel = rel_to_home(src)
+            if not is_excluded(rel):
+                wanted.add(Path(rel))
+            continue
+        for f in iter_source_files(src):
+            if f.is_symlink() and not f.exists():
+                continue
+            real = f.resolve() if f.is_symlink() else f
+            if not real.is_file():
+                continue
+            rel = rel_to_home(real if f.is_symlink() else f)
+            if is_excluded(rel):
+                continue
+            try:
+                size = real.stat().st_size
+            except OSError:
+                continue
+            if size > MAX_FILE_SIZE_MB * 1024 * 1024:
+                continue
+            try:
+                wanted.add((real if f.is_symlink() else f).resolve().relative_to(HOME.resolve()))
+            except Exception:
+                pass
+
+    managed_tops = {Path(i).parts[0] for i in INCLUDE if Path(i).parts}
+    for p in sorted(BACKUP_ROOT.rglob("*")):
+        if not p.is_file() or p.name == ".gitkeep":
+            continue
+        rel = p.relative_to(BACKUP_ROOT)
+        top = rel.parts[0] if rel.parts else ""
+        if top not in managed_tops:
+            continue
+        if rel not in wanted:
+            logs.append(f"prune   {rel}")
+            if not dry_run:
+                p.unlink()
+            stats.removed += 1
+
+    if not dry_run:
+        for d in sorted(BACKUP_ROOT.rglob("*"), reverse=True):
+            if d.is_dir():
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+    return logs
+
+
+def cmd_sync(args: argparse.Namespace) -> int:
+    stats = Stats()
+    changed: list[str] = []
+    for item in INCLUDE:
+        for line in sync_one(item, dry_run=args.dry_run, stats=stats):
+            if args.verbose or not line.startswith("same    "):
+                changed.append(line)
+
+    prune_lines: list[str] = []
+    if not args.no_prune:
+        prune_lines = prune_deleted(dry_run=args.dry_run, stats=stats)
+
+    for line in changed:
+        print(line)
+    if prune_lines:
+        if changed:
+            print()
+        for line in prune_lines:
+            print(line)
+
+    mode = "DRY RUN" if args.dry_run else "SYNC"
+    print(f"\n[{mode}] copied={stats.copied} updated={stats.updated} unchanged={stats.unchanged} skipped={stats.skipped} pruned={stats.removed} bytes={human_bytes(stats.bytes_copied)}")
+    print(f"Backup dir: {BACKUP_ROOT}")
+    return 0
+
+
+# ---------- restore ----------
+
+def iter_backup_files(base: Path):
+    for root, dirs, files in os.walk(base, followlinks=False):
+        dirs.sort()
+        files.sort()
+        for name in files:
+            p = Path(root) / name
+            if p.is_file():
+                yield p
+
+
+def resolve_restore_target(path_arg: str | None) -> Path:
+    if not path_arg:
+        return BACKUP_ROOT
+    p = Path(path_arg)
+    if p.is_absolute():
+        candidate = p.resolve()
+    else:
+        candidate = (BACKUP_ROOT / p).resolve()
+        if not candidate.exists():
+            candidate2 = (Path.cwd() / p).resolve()
+            if candidate2.exists():
+                candidate = candidate2
+    try:
+        candidate.relative_to(BACKUP_ROOT.resolve())
+    except Exception:
+        raise SystemExit(f"error: path must be inside backup: {BACKUP_ROOT}")
+    return candidate
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    if not BACKUP_ROOT.exists():
+        print(f"error: backup directory not found: {BACKUP_ROOT}")
+        return 1
+
+    target = resolve_restore_target(args.path)
+    if not target.exists():
+        print(f"error: not found in backup: {target}")
+        return 1
+
+    only_prefix = None
+    if args.path:
+        only_prefix = target.resolve().relative_to(BACKUP_ROOT.resolve())
+
+    if args.list:
+        base = target if target.is_dir() else target.parent
+        files = [target] if target.is_file() else list(iter_backup_files(base))
+        for p in files:
+            rel = p.relative_to(BACKUP_ROOT)
+            if only_prefix and not (rel == only_prefix or only_prefix in rel.parents):
+                continue
+            dst = HOME / rel
+            mark = "missing" if not dst.exists() else ("diff" if not same_content(p, dst) else "ok")
+            print(f"[{mark:7}] {rel}")
+        return 0
+
+    stats = Stats()
+    files = [target] if target.is_file() else list(iter_backup_files(target))
+
+    for src in files:
+        rel = src.relative_to(BACKUP_ROOT)
+        if only_prefix and not (rel == only_prefix or only_prefix in rel.parents):
+            continue
+        dst = HOME / rel
+        try:
+            size = src.stat().st_size
+        except OSError as e:
+            stats.skipped += 1
+            print(f"skip    {rel} ({e})")
+            continue
+
+        exists = dst.exists()
+        if exists and args.only_missing:
+            stats.unchanged += 1
+            if args.verbose:
+                print(f"exists  {rel}")
+            continue
+        if exists and same_content(src, dst):
+            stats.unchanged += 1
+            if args.verbose:
+                print(f"same    {rel}")
+            continue
+
+        action = "update" if exists else "restore"
+        if not args.dry_run:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if dst.exists() or dst.is_symlink():
+                if dst.is_dir() and not dst.is_symlink():
+                    shutil.rmtree(dst)
+                else:
+                    dst.unlink()
+            shutil.copy2(src, dst)
+        if exists:
+            stats.updated += 1
+        else:
+            stats.copied += 1
+        stats.bytes_copied += size
+        print(f"{action:7} {rel}")
+
+    mode = "DRY RUN" if args.dry_run else "RESTORE"
+    print(f"\n[{mode}] restored={stats.copied} updated={stats.updated} unchanged={stats.unchanged} skipped={stats.skipped} bytes={human_bytes(stats.bytes_copied)}")
+    print(f"Source: {BACKUP_ROOT}")
+    print(f"Target: {HOME}")
+    return 0
+
+
+def cmd_list(_: argparse.Namespace) -> int:
+    print(f"Backup destination: {BACKUP_ROOT}")
+    print(f"Config source:      {Path(__file__).name} (INCLUDE/EXCLUDE lists)")
+    print("\nItems:")
+    for item in INCLUDE:
+        src = HOME / item
+        mark = "ok" if src.exists() else "missing"
+        print(f"  [{mark:7}] {item}")
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    # status = dry-run sync
+    args.dry_run = True
+    args.no_prune = False
+    args.verbose = False
+    return cmd_sync(args)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Dotfiles backup/restore (single shared config).")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("sync", help="Copy changed files from $HOME into backup repo")
+    s.add_argument("--dry-run", "--status", action="store_true", dest="dry_run", help="Show changes without copying")
+    s.add_argument("--no-prune", action="store_true", help="Do not delete backup files removed from source/selection")
+    s.add_argument("--verbose", "-v", action="store_true", help="Show unchanged files too")
+    s.set_defaults(func=cmd_sync)
+
+    r = sub.add_parser("restore", help="Restore files from backup repo into $HOME")
+    r.add_argument("--dry-run", "--status", action="store_true", dest="dry_run", help="Show changes without writing")
+    r.add_argument("--only-missing", action="store_true", help="Restore only files missing on system")
+    r.add_argument("--path", help="Restore only this file/dir (relative to backup dotfiles/)")
+    r.add_argument("--list", action="store_true", help="List backup files and their status vs system")
+    r.add_argument("--verbose", "-v", action="store_true", help="Show unchanged files too")
+    r.set_defaults(func=cmd_restore)
+
+    l = sub.add_parser("list", help="Show configured backup items")
+    l.set_defaults(func=cmd_list)
+
+    st = sub.add_parser("status", help="Preview sync changes (alias for sync --dry-run)")
+    st.set_defaults(func=cmd_status)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

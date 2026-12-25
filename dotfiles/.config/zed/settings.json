@@ -1,0 +1,212 @@
+{
+  // ── General ──────────────────────────────────────
+  "outline_panel": {
+    "dock": "right"
+  },
+  "collaboration_panel": {
+    "dock": "right"
+  },
+  "agent": {
+    "dock": "left",
+    "favorite_models": [],
+    "model_parameters": []
+  },
+  "git_panel": {
+    "dock": "right"
+  },
+  "cli_default_open_behavior": "existing_window", // Reuse existing window
+  "icon_theme": "Zed (Default)", // Icon theme
+  "agent_ui_font_size": 17, // Agent font size
+  "helix_mode": false, // Enable Helix mode
+  "tab_size": 4, // Indentation width
+  "auto_indent": "none", // Disable automatic indentation
+  "auto_indent_on_paste": false, // Preserve pasted indentation
+  "extend_comment_on_newline": false, // Don't continue comments
+  "show_completions_on_input": false, // Disable automatic completions
+  "current_line_highlight": "none", // Disable current line highlight
+  "horizontal_scroll_margin": 1, // Horizontal scroll margin
+  "vertical_scroll_margin": 1, // Vertical scroll margin
+  "when_closing_with_no_tabs": "keep_window_open", // Keep empty window open
+  "restore_on_startup": "launchpad", // Open launchpad on startup
+  "auto_update": false, // Disable automatic updates
+  "base_keymap": "VSCode",
+  // ── Theme ────────────────────────────────────────
+  "theme": {
+    "mode": "dark", // Theme mode
+    "light": "One Light", // Light theme
+    "dark": "Ukyo" // Dark theme
+  },
+
+  // ── Telemetry ────────────────────────────────────
+  "telemetry": {
+    "diagnostics": false, // Disable diagnostic data collection
+    "metrics": false // Disable anonymous usage statistics
+  },
+
+  // ── Autosave ─────────────────────────────────────
+  "autosave": {
+    "after_delay": {
+      "milliseconds": 100 // Autosave after 100 ms
+    }
+  },
+
+  // ── Fonts ────────────────────────────────────────
+  "ui_font_family": ".ZedMono", // Interface font
+  "ui_font_size": 18, // Interface font size
+  "buffer_font_family": "JetBrainsMono Nerd Font Mono", // Editor font
+  "buffer_font_size": 18, // Editor font size
+  "buffer_line_height": {
+    "custom": 1.5 // Editor line height
+  },
+
+  // ── Indentation Guides ───────────────────────────
+  "indent_guides": {
+    "enabled": true // Show editor indentation guides
+  },
+
+  // ── Title Bar ────────────────────────────────────
+  "title_bar": {
+    "show_onboarding_banner": false, // Hide onboarding banner
+    "show_menus": false // Hide title bar menus
+  },
+
+  // ── Toolbar ──────────────────────────────────────
+  "toolbar": {
+    "breadcrumbs": false, // Hide breadcrumbs
+    "quick_actions": false, // Hide quick actions
+    "selections_menu": false, // Hide selection menu
+    "agent_review": false, // Hide agent review
+    "code_actions": false // Hide code actions
+  },
+
+  // ── Tab Bar ──────────────────────────────────────
+  "tab_bar": {
+    "show": true // Show tab bar
+  },
+
+  // ── Status Bar ───────────────────────────────────
+  "status_bar": {
+    "experimental.show": true, // Show experimental status elements
+    "line_endings_button": false // Hide line endings button
+  },
+
+  // ── Project Panel ────────────────────────────────
+  "project_panel": {
+    "default_width": 402, // Panel width
+    "dock": "right", // Dock on right
+    "auto_fold_dirs": false, // Disable automatic directory folding
+    "scrollbar": {
+      "show": "never" // Hide panel scrollbar
+    },
+    "indent_guides": {
+      "show": "always" // Always show panel indentation guides
+    },
+    "indent_size": 20, // Tree indentation size
+    "folder_indicator": "both", // Folder and expansion indicators
+    "button": false, // Hide project panel button
+    "show_diagnostics": "all" // Show errors and warnings in project tree
+  },
+
+  // ── File Finder ──────────────────────────────────
+  "file_finder": {
+    "modal_max_width": "xlarge" // Maximum finder width
+  },
+
+  // ── Editor Scrollbar ─────────────────────────────
+  "scrollbar": {
+    "show": "never" // Hide editor scrollbar
+  },
+
+  // ── Editor Gutter ────────────────────────────────
+  "gutter": {
+    "line_numbers": true, // Show line numbers
+    "min_line_number_digits": 2, // Reserve two digits
+    "runnables": false, // Hide runnable indicators
+    "breakpoints": false, // Hide breakpoint indicators
+    "folds": false, // Hide folding controls
+    "bookmarks": false, // Hide bookmark indicators
+    "git_gutter_width": "default" // Default Git gutter width
+  },
+
+  // ── Terminal ─────────────────────────────────────
+  "terminal": {
+    "shell": {
+      "with_arguments": {
+        "program": "/usr/bin/fish",
+        "args": ["--login"] // Launch Fish as a login shell
+      }
+    },
+
+    "font_family": "JetBrainsMono Nerd Font Mono", // Terminal font
+    "font_size": 18, // Terminal font size
+    "font_fallbacks": ["Adwaita Mono"], // Terminal fallback fonts
+    "line_height": "standard", // Terminal line height
+    "minimum_contrast": 45, // Minimum terminal contrast
+
+    "cursor_shape": "block", // Block cursor
+    "blinking": "terminal_controlled", // Terminal-controlled blinking
+
+    "dock": "bottom", // Terminal position
+    "starts_open": false, // Don't open terminal on startup
+    "default_width": 640, // Default terminal width
+    "default_height": 320, // Default terminal height
+
+    "alternate_scroll": "on", // Enable alternate screen scrolling
+    "copy_on_select": false, // Disable automatic copying
+    "keep_selection_on_copy": true, // Preserve selection after copying
+    "open_links_in_mouse_mode": true, // Allow Ctrl-click links
+    "scroll_multiplier": 1.0, // Terminal scroll speed
+    "option_as_meta": false, // Disable Option-as-Meta
+
+    "button": true, // Show terminal button
+    "toolbar": {
+      "breadcrumbs": false // Hide terminal breadcrumbs
+    },
+
+    "detect_venv": {
+      "on": {
+        "directories": [".env", "env", ".venv", "venv"], // Detect Python environments
+        "activate_script": "fish", // Use Fish activation
+        "conda_manager": "auto" // Detect Conda automatically
+      }
+    },
+
+    "working_directory": "current_project_directory", // Start in project directory
+    "env": {} // Additional terminal environment variables
+  },
+
+  // ── Diagnostics / Error Display ──────────────────
+  "diagnostics": {
+    "button": true, // Show diagnostics button
+    "include_warnings": true, // Show warnings
+    "inline": {
+      "enabled": true, // Show errors inline beside code
+      "max_severity": null // Show all diagnostic severities
+    }
+  },
+
+  "lsp": {
+    "tinymist": {
+      "initialization_options": {
+        "preview": { "background": { "enabled": true } }
+      },
+      "settings": {
+        "exportPdf": "onSave",       // or "onType"
+        "outputPath": "$root/$name", // PDF next to .typ file
+        "formatterMode": "typstyle"
+      }
+    }
+  },
+  "languages": {
+    "Typst": { "soft_wrap": "none" }
+  },
+}   
+
+
+
+
+
+
+
+
+ 

@@ -1,0 +1,168 @@
+# keybinds.toml - every keybind and hot corner. Edit this file for any key.
+
+
+[keybinds]
+
+# ---- Apps and Noctalia panels -----------------------------------------------
+"Mod+Return"  = { action = "spawn alacritty", repeat = true }
+"Mod+B"       = { action = "spawn brave", repeat = true }
+"Mod+E"       = { action = "spawn  luciole", repeat = true }
+"Mod+D"       = {action  = "spawn noctalia msg panel-toggle launcher"}
+"Mod+V"       = "spawn noctalia msg panel-toggle clipboard"
+"Mod+Shift+W" = "spawn noctalia msg wallpaper-next"
+"Alt+Tab"     = "spawn noctalia msg window-switcher"
+"Super+comma" = "spawn noctalia msg settings-toggle"
+"Mod+Shift+R" = "spawn /home/mb41/.config/umbriel/scripts/rotate-screen"
+"Alt+Space"   = "spawn noctalia msg panel-toggle nightwatch75/file-search:panel"
+# ---- Session ----------------------------------------------------------------
+"Mod+Shift+Q" = { action = "window-close", repeat = true }
+"Mod+Alt+K"   = { action = "window-kill", repeat = false }
+"Mod+Escape"  = "session-quit"
+"Mod+Delete"  = { action = "spawn noctalia msg panel-toggle session" , repeat = false , allow_when_locked = true}
+
+# Lets apps (VMs, remote desktops) grab shortcuts, or takes them back.
+"Mod+Shift+Escape" = { action = "shortcuts-inhibit-toggle", allow_when_inhibited = true, repeat = false }
+
+# ---- Media and brightness ---------------------------------------------------
+# allow_when_locked: works on the lockscreen. The Shift variants use a step of 1.
+# Volume-up unmutes first so it never raises volume while muted.
+"XF86AudioRaiseVolume" = { action = "spawn wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; noctalia msg volume-up", allow_when_locked = true }
+"XF86AudioLowerVolume" = { action = "spawn noctalia msg volume-down", allow_when_locked = true }
+"Shift+XF86AudioRaiseVolume" = { action = "spawn wpctl set-mute @DEFAULT_AUDIO_SINK@ 0; noctalia msg volume-up 1", allow_when_locked = true }
+"Shift+XF86AudioLowerVolume" = { action = "spawn noctalia msg volume-down 1", allow_when_locked = true }
+"XF86AudioMute" = { action = "spawn noctalia msg volume-mute", allow_when_locked = true, repeat = false }
+"XF86AudioPlay" = { action = "spawn noctalia msg media toggle", allow_when_locked = true, repeat = false }
+"XF86AudioNext" = { action = "spawn noctalia msg media next", allow_when_locked = true }
+"XF86AudioPrev" = { action = "spawn noctalia msg media previous", allow_when_locked = true }
+"XF86MonBrightnessUp"   = { action = "spawn noctalia msg brightness-up", allow_when_locked = true }
+"XF86MonBrightnessDown" = { action = "spawn noctalia msg brightness-down", allow_when_locked = true }
+"Shift+XF86MonBrightnessUp"   = { action = "spawn noctalia msg brightness-up 1", allow_when_locked = true }
+"Shift+XF86MonBrightnessDown" = { action = "spawn noctalia msg brightness-down 1", allow_when_locked = true }
+
+# ---- Focus ------------------------------------------------------------------
+"Mod+Left"  = "window-focus-left"
+"Mod+Down"  = "window-focus-down"
+"Mod+Up"    = "window-focus-up"
+"Mod+Right" = "window-focus-right"
+"Mod+H" = "window-focus-left"
+"Mod+J" = "window-focus-down"
+"Mod+K" = "window-focus-up"
+"Mod+L" = "window-focus-right"
+"Mod+F1" = "window-focus-next"
+"Mod+Shift+WheelUp"   = "window-focus-left"
+"Mod+Shift+WheelDown" = "window-focus-right"
+
+
+# ---- Move windows -----------------------------------------------------------
+# Left/right use a script: if the column cannot move any further, the window
+# goes to the previous/next workspace instead. Up/down have a built-in action
+# that does the same.
+"Mod+Shift+Left"  = "spawn /home/mb41/.config/umbriel/scripts/move-or-workspace left"
+"Mod+Shift+Right" = "spawn /home/mb41/.config/umbriel/scripts/move-or-workspace right"
+"Mod+Shift+Down"  = "window-move-or-workspace-down"
+"Mod+Shift+Up"    = "window-move-or-workspace-up"
+# hjkl versions of the above (same behaviour as the arrows)
+"Mod+Shift+H" = "spawn /home/mb41/.config/umbriel/scripts/move-or-workspace left"
+"Mod+Shift+J" = "window-move-or-workspace-down"
+"Mod+Shift+K" = "window-move-or-workspace-up"
+"Mod+Shift+L" = "spawn /home/mb41/.config/umbriel/scripts/move-or-workspace right"
+"Mod+bracketleft"  = "window-consume-or-expel-left"     # merge into / split out of the neighbouring column
+"Mod+bracketright" = "window-consume-or-expel-right"
+
+# ---- Window state -----------------------------------------------------------
+"Mod+T"       = { action = "window-toggle-floating", repeat = false }
+"Mod+Shift+T" = { action = "window-focus-switch-floating", repeat = false }   # jump focus between floating and tiled
+"Mod+P"       = { action = "window-toggle-pinned", repeat = false }           # pinned = visible on every workspace
+"Mod+F"       = { action = "window-toggle-maximize-to-edges", repeat = false }
+"Mod+Shift+F" = { action = "window-toggle-fullscreen", repeat = false }
+
+# ---- Resize -----------------------------------------------------------------
+# Presets come from extent_presets in layout.toml. The +/-0.05 binds nudge by 5%.
+"Mod+R"      = "window-cycle-primary-extent"
+# "Mod+Ctrl+R" = "window-cycle-primary-extent-back"
+"Mod+Ctrl+Left"  = { action = "window-modify-primary-extent -0.05", repeat = true }
+"Mod+Ctrl+Right" = { action = "window-modify-primary-extent 0.05", repeat = true }
+"Mod+Ctrl+Up"    = { action = "window-modify-secondary-extent -0.05", repeat = true }
+"Mod+Ctrl+Down"  = { action = "window-modify-secondary-extent 0.05", repeat = true }
+"Mod+Ctrl+H" = { action = "window-modify-primary-extent -0.05", repeat = true }
+"Mod+Ctrl+L" = { action = "window-modify-primary-extent 0.05", repeat = true }
+"Mod+Ctrl+K" = { action = "window-modify-secondary-extent -0.05", repeat = true }
+"Mod+Ctrl+J" = { action = "window-modify-secondary-extent 0.05", repeat = true }
+
+
+# ---- Columns and tabs -------------------------------------------------------
+"Mod+W" = { action = "column-toggle-tabbed", repeat = false }
+"Mod+Alt+Right" = "column-focus-tab-next"
+"Mod+Alt+Left"  = "column-focus-tab-previous"
+
+# ---- Workspaces -------------------------------------------------------------
+
+# Switch workspaces
+"Mod+1" = "workspace-switch --index 1"
+"Mod+2" = "workspace-switch --index 2"
+"Mod+3" = "workspace-switch --index 3"
+"Mod+4" = "workspace-switch --index 4"
+"Mod+5" = "workspace-switch --index 5"
+"Mod+6" = "workspace-switch --index 6"
+"Mod+7" = "workspace-switch --index 7"
+"Mod+8" = "workspace-switch --index 8"
+"Mod+9" = "workspace-switch --index 9"
+
+# Move focused window to workspace
+"Mod+Shift+1" = "window-move-to-workspace --index 1"
+"Mod+Shift+2" = "window-move-to-workspace --index 2"
+"Mod+Shift+3" = "window-move-to-workspace --index 3"
+"Mod+Shift+4" = "window-move-to-workspace --index 4"
+"Mod+Shift+5" = "window-move-to-workspace --index 5"
+"Mod+Shift+6" = "window-move-to-workspace --index 6"
+"Mod+Shift+7" = "window-move-to-workspace --index 7"
+"Mod+Shift+8" = "window-move-to-workspace --index 8"
+"Mod+Shift+9" = "window-move-to-workspace --index 9"
+
+# Scroll between workspaces
+"Mod+WheelUp"   = "workspace-previous"
+"Mod+WheelDown" = "workspace-next"
+
+# Enter layout mode
+"Mod+Alt+L" = { action = "submap layout", repeat = false }
+# Layout mode commands
+"submap[layout],S" = { action = "workspace-set-layout scrolling", submap = "reset" }
+"submap[layout],D" = { action = "workspace-set-layout dwindle", submap = "reset" }
+"submap[layout],M" = { action = "workspace-set-layout master", submap = "reset" }
+"submap[layout],F" = { action = "workspace-set-layout stacking", submap = "reset" }
+# Cancel
+"submap[layout],Escape" = "submap reset"
+
+# ---- Scratchpad -------------------------------------------------------------
+"Mod+Shift+Space" = { action = "window-toggle-scratchpad", repeat = false }        # send the window to / take it out of the scratchpad
+"Mod+Space"       = "scratchpad-toggle"                                            # show or hide the scratchpad
+"Mod+Tab"         = "scratchpad-focus-next"
+
+# ---- Overview, layout, reload -----------------------------------------------
+"Mod+O" = { action = "overview-toggle", repeat = false }
+"Mod+C" = "layout-toggle-split"
+"Mod+backslash" = "workspace-set-layout toggle"
+"Mod+Alt+F"     = "workspace-set-layout stacking"                                  # stacking = floating-style layout
+
+# ---- Experiments (all verified Noctalia commands; see .../ipc/) --------------
+
+"Print" = { action = "submap screenshot", repeat = false }
+"submap[screenshot],A" = { action = "spawn noctalia msg screenshot-annotate", submap = "reset" }# A = Fullscreen capture + annotation editor
+"submap[screenshot],R" = { action = "spawn noctalia msg screenshot-region", submap = "reset" }      # R = Interactive region capture
+"submap[screenshot],F" = { action = "spawn noctalia msg screenshot-fullscreen", submap = "reset" }  # F = Fullscreen capture
+"submap[screenshot],Escape" = "submap reset"                                                        # Escape = Cancel screenshot mode
+
+# Shell
+# "Mod+Shift+D" = "spawn noctalia msg theme-mode-toggle"
+# "Mod+Shift+L" = "spawn noctalia msg session lock"
+# "Mod+Shift+B" = "spawn noctalia msg bar-toggle"
+
+# ---- Recovery ---------------------------------------------------------------
+# Blind rescue if the internal panel ever stays dark after resume.
+"Mod+Alt+P" = "spawn umbriel msg dpms-on"
+
+# ---- Hot corner -------------------------------------------------------------
+[hot_corners.top_left]
+enabled = true
+action  = "overview-open"
+

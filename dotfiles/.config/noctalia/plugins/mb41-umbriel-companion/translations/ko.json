@@ -1,0 +1,76 @@
+{
+  "panel": {
+    "row_tooltip": "클릭하여 전환하고 우클릭으로 이동 작업 표시",
+    "settings": "플러그인 설정",
+    "switch": "이 작업 공간으로 전환",
+    "target": "포커스된 작업 공간",
+    "unavailable": "Umbriel이 실행 중이지 않거나 umbriel 명령어가 PATH에 등록되어 있지 않습니다.",
+    "width": "너비",
+    "width_tooltip": "너비가 {percent}%로 설정됨",
+    "workspaces": "작업 공간"
+  },
+  "settings": {
+    "align": {
+      "description": "Cross-axis alignment: start, center, end, or stretch.",
+      "label": "Align"
+    },
+    "color": {
+      "description": "Palette role token such as primary or on_surface, or a hex color such as #rrggbb.",
+      "label": "Text color"
+    },
+    "font_size": {
+      "description": "Label text size in pixels.",
+      "label": "Font size"
+    },
+    "font_weight": {
+      "description": "thin, extralight, light, normal, medium, semibold, bold, extrabold, or heavy.",
+      "label": "Font weight"
+    },
+    "gap": {
+      "description": "Space between child elements, in pixels.",
+      "label": "Gap"
+    },
+    "justify": {
+      "description": "Main-axis alignment: start, center, end, or space_between.",
+      "label": "Justify"
+    },
+    "label_prefix": {
+      "description": "Text placed before every label, such as [.",
+      "label": "Prefix"
+    },
+    "label_suffix": {
+      "description": "Text placed after every label, such as ].",
+      "label": "Suffix"
+    },
+    "layout_labels": {
+      "description": "Map Umbriel layout names to the text shown in the bar. Unlisted layouts are shown unchanged.",
+      "label": "Layout labels"
+    },
+    "max_lines": {
+      "description": "Maximum number of text lines before the label is clipped.",
+      "label": "Maximum lines"
+    },
+    "scratchpad_label": {
+      "description": "Text shown while a visible scratchpad window is open.",
+      "label": "Scratchpad label"
+    },
+    "scroll_cycles_layout": {
+      "description": "Scroll over the widget to cycle scrolling, dwindle, master, and stacking on the focused workspace.",
+      "label": "Scroll cycles the layout"
+    },
+    "unknown_label": {
+      "description": "Text shown briefly before the first Umbriel event arrives.",
+      "label": "Unknown label"
+    }
+  },
+  "submap": {
+    "default": "기본"
+  },
+  "title": "Umbriel",
+  "tooltip": {
+    "layout": "레이아웃",
+    "waiting": "작업 공간 이벤트 스트림을 기다리는 중",
+    "workspace": "작업 공간",
+    "scratchpad": "Scratchpad"
+  }
+}

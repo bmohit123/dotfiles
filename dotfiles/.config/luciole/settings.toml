@@ -1,0 +1,17 @@
+schema_version = 1
+
+[browser]
+chooser_show_hidden = true
+chooser_show_preview = false
+directories_first = true
+grid_icon_size = 96
+group_by = "none"
+hidden_last = false
+show_hidden = true
+show_network = false
+show_preview = false
+show_sidebar = true
+sidebar_width = 187
+sort_by = "name"
+sort_descending = false
+view_mode = "grid"

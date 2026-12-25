@@ -1,0 +1,74 @@
+# Edit this file for: what starts at login, lid behavior, keyboard, mouse focus,
+# touch screen, touchpad.
+#
+# CONVENTION: lines starting with "#~ " are experiments. Delete the "#~ " to
+# switch one on, then `umbriel msg config-reload`. List them all:
+#   grep -n '^#~' ~/.config/umbriel/*.toml
+# Your Umbriel is 0.1.0 (58e90ad). The docs follow the newest code, so a key
+# can be missing in your build: the diagnostics panel will say so.
+#
+# History
+#   - Merged the old input.toml here (same topic: how the machine behaves).
+#   - autostart no longer runs "noctalia" directly. It runs a wrapper that first
+#     removes stale overrides from Noctalia's state file, then starts noctalia.
+#     Autostart commands run once at startup, not on config reload.
+#
+# The monitor name below also appears in the generated outputs.toml. If the
+# panel is ever swapped, change it in all three places (here twice, plus
+# [input.touch]) and let the displays plugin regenerate outputs.toml.
+# config.toml - Umbriel entry point. Includes only, never settings.
+# Values in this file override every include, so keeping it empty of settings
+# means nothing can silently override the three files below.
+#
+#   config.toml   session and input: autostart, lid, Xwayland, keyboard, touchpad
+#   layout.toml    windows: tiling, gaps, look (blur, title/tab bar), all rules
+#   keybinds.toml  every keybind and hot corner
+#
+# Generated, never edit or copy (rewritten by Noctalia):
+#   outputs.toml   monitor mode/scale, written by the Noctalia displays plugin
+#   noctalia.toml  colours, written by Noctalia's "umbriel" template
+#
+# Reference: https://docs.noctalia.dev/umbriel/configuration/
+# Reload: umbriel msg config-reload. A failed reload keeps the last good config
+# and Umbriel shows a diagnostics panel with the reason.
+
+[include]
+files = [
+  "outputs.toml",
+  "layout.toml",
+  "keybinds.toml",
+]
+
+[include.optional]
+files = ["noctalia.toml"]
+
+
+[general]
+autostart = ["noctalia"]
+xwayland_primary_output = "BOE 0x0C29 0x00000067"
+mod_key = "Super"             # what "Mod" means in keybinds.toml
+
+[events]
+# Power the panel down/up with DPMS. Never remove the output from the desktop:
+# re-adding it on resume races the DRM connector scan and left a black screen.
+lid_close = "umbriel msg dpms-off"
+lid_open  = "umbriel msg dpms-on"
+
+# Built-in touchpad gestures: 3-finger swipe = workspace, 4-finger = overview.
+# natural_scroll reverses the direction of both.
+[input.keyboard]
+numlock_toggle = false
+
+[input.focus]
+follows_mouse = "sloppy"            # hovering a window focuses it
+hover_raises  = false           # ...without bringing it to the front
+
+[input.touch]
+map_to_output = "BOE 0x0C29 0x00000067"
+
+[input.touchpad]
+tap_and_drag         = true
+drag_lock            = "timeout"
+disable_while_typing = false
+natural_scroll       = true
+scroll_method        = "two_finger"

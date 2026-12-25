@@ -1,0 +1,177 @@
+[general]
+import = ["~/.config/alacritty/themes/noctalia.toml"]
+
+# Alacritty  
+# Uses alacritty-sixel-git for sixel support
+
+# Launch Zellij as Alacritty's child; Zellij starts fish in its panes
+# (`default_shell "/bin/fish"` in ~/.config/zellij/config.kdl).
+# For a plain fish window, run `alacritty -e fish`.
+# Launch Zellij as Alacritty's child
+[terminal]
+shell =   "/usr/bin/fish"
+
+[window]
+decorations = "None"
+opacity = 0.9
+dynamic_padding = false
+padding = { x = 15, y = 15 }
+dimensions = { columns = 104, lines = 25 }
+startup_mode = "Windowed"
+resize_increments = false
+
+[font]
+normal = { family = "JetBrainsMono Nerd Font Mono", style = "Regular" }
+bold = { family = "JetBrainsMono Nerd Font Mono", style = "SemiBold" }
+italic = { family = "JetBrainsMono Nerd Font Mono", style = "Italic" }
+bold_italic = { family = "JetBrainsMono Nerd Font Mono", style = "SemiBold Italic" }
+size = 13.0
+
+[scrolling]
+history = 100000
+multiplier = 5
+
+[bell]
+animation = "EaseOutExpo"
+duration = 0
+color = "#444a73"
+
+[cursor]
+style = { shape = "Block", blinking = "On" }
+blink_interval = 500
+unfocused_hollow = true
+blink_timeout = 15
+
+[mouse]
+hide_when_typing = false
+
+[selection]
+save_to_clipboard = false
+semantic_escape_chars = ",│`|:\"' ()[]{}<>"
+
+[env]
+TERM = "xterm-256color"
+
+# position indicator is vi mode, which ctrl+shift+h toggles below.
+[[keyboard.bindings]]
+key = "v"
+mods = "Control|Shift"
+action = "Paste"
+
+[[keyboard.bindings]]
+key = "c"
+mods = "Control|Shift"
+action = "Copy"
+
+[[keyboard.bindings]]
+key = "s"
+mods = "Control|Shift"
+action = "PasteSelection"
+
+[[keyboard.bindings]]
+key = "Insert"
+mods = "Shift"
+action = "PasteSelection"
+
+# New Alacritty window on Ctrl+Shift+N. Alt+N is left for Zellij's
+# NewPane binding; Super is the window manager modifier, so swallow Super+N.
+[[keyboard.bindings]]
+key = "n"
+mods = "Control|Shift"
+action = "CreateNewWindow"
+
+# Swallow the built-in Super+N (action None = consume, do nothing).
+[[keyboard.bindings]]
+key = "n"
+mods = "Super"
+action = "None"
+
+# Scrolling (kitty: ctrl+shift+k/j, page_up/down, home/end, show_scrollback)
+[[keyboard.bindings]]
+key = "k"
+mods = "Control|Shift"
+action = "ScrollLineUp"
+
+[[keyboard.bindings]]
+key = "j"
+mods = "Control|Shift"
+action = "ScrollLineDown"
+
+[[keyboard.bindings]]
+key = "PageUp"
+mods = "Control|Shift"
+action = "ScrollPageUp"
+
+[[keyboard.bindings]]
+key = "PageDown"
+mods = "Control|Shift"
+action = "ScrollPageDown"
+
+[[keyboard.bindings]]
+key = "Home"
+mods = "Control|Shift"
+action = "ScrollToTop"
+
+[[keyboard.bindings]]
+key = "End"
+mods = "Control|Shift"
+action = "ScrollToBottom"
+
+[[keyboard.bindings]]
+key = "h"
+mods = "Control|Shift"
+action = "ToggleViMode"
+
+# kitty: ctrl+shift+up/down conflicts with scrolling but its config order makes
+# font size win, mirrored here; 0 restores
+[[keyboard.bindings]]
+key = "Up"
+mods = "Control|Shift"
+action = "IncreaseFontSize"
+
+[[keyboard.bindings]]
+key = "Down"
+mods = "Control|Shift"
+action = "DecreaseFontSize"
+
+[[keyboard.bindings]]
+key = "0"
+mods = "Control|Shift"
+action = "ResetFontSize"
+
+# Tokyo Night Moon theme 
+[colors.primary]
+background = "#222436"
+foreground = "#c8d3f5"
+
+[colors.normal]
+black   = "#1b1d2b"
+red     = "#ff757f"
+green   = "#c3e88d"
+yellow  = "#ffc777"
+blue    = "#82aaff"
+magenta = "#c099ff"
+cyan    = "#86e1fc"
+white   = "#828bb8"
+
+[colors.bright]
+black   = "#444a73"
+red     = "#ff757f"
+green   = "#c3e88d"
+yellow  = "#ffc777"
+blue    = "#82aaff"
+magenta = "#c099ff"
+cyan    = "#86e1fc"
+white   = "#c8d3f5"
+
+[colors.cursor]
+text = "#222436"
+cursor = "#c8d3f5"
+
+[colors.vi_mode_cursor]
+text = "#222436"
+cursor = "#c099ff"
+
+[colors.selection]
+text = "#222436"
+background = "#82aaff"

@@ -1,0 +1,139 @@
+# Editor UI
+
+theme="tokyonight_storm" 
+
+[editor]
+line-number = "absolute"
+bufferline = "multiple"
+color-modes = true
+
+[editor.indent-guides]
+render = true
+character = "|"
+
+# Save automatically like Obsidian, so the live browser preview follows your
+# typing without you pressing :w.
+
+[editor.auto-save]
+focus-lost = true
+after-delay.enable= true
+after-delay.timeout = 100
+
+[editor.auto-pairs]
+'(' = ')'
+'{' = '}'
+'[' = ']'
+'"' = '"'
+"'" = "'"
+'`' = '`'
+
+[editor.cursor-shape]
+insert = "bar"
+normal = "block"
+select = "underline"
+
+
+[editor.soft-wrap]
+enable = false
+
+[keys.insert]
+"C-s" = ":w"   
+"C-[" = "normal_mode"
+# Ctrl+Backspace: terminals send either C-h (0x08) or a true C-backspace.
+"C-h" = "delete_word_backward"
+"C-backspace" = "delete_word_backward"
+
+[keys.normal]
+"C-[" = "normal_mode"
+# Reload the buffer after it was changed in another editor (e.g. Zed).
+"A-r" = ":reload"
+
+
+C-y = [
+  ':sh rm -f /tmp/unique-file',
+  ':insert-output yazi "%{buffer_name}" --chooser-file=/tmp/unique-file',
+  ':sh printf "\x1b[?1049h\x1b[?2004h" > /dev/tty',
+  ':open %sh{cat /tmp/unique-file}',
+  ':redraw',
+]   
+
+
+"C-p" = ':lsp-workspace-command tinymist.pinMain "%sh{realpath %{buffer_name}}"'   
+
+[keys.select]
+"C-[" = "normal_mode"   
+
+
+
+
+
+# ── Statusline ───────────────────────────────────────────────────────────────
+
+
+[editor.statusline]
+left = [
+  "mode",                        # mode label (text comes from mode.* below)
+  "spinner",                     # LSP activity spinner (always 1 cell wide)
+  "file-name",                   # path relative to the workspace
+  "file-modification-indicator", # "[+]" when there are unsaved changes
+  "read-only-indicator",         # "[readonly]" when the file can't be written
+  "separator",                   # draws the `separator` string (grouping)
+  "file-encoding",               # encoding, only shown when not UTF-8
+  "version-control",             # git branch or detached commit hash
+]
+
+center = [
+  "diagnostics",                 # current-buffer counts by severity
+  "workspace-diagnostics",       # whole-workspace counts ("W" prefix)
+]
+
+right = [
+  "register",                    # currently selected register
+  "file-type",                   # language name
+  "position",                    # cursor line:column
+]
+
+# String drawn by the "separator" element (used nowhere else).
+separator = ""
+
+# Mode labels. Helix already wraps these in spaces, so "NORMAL" renders as
+mode.normal = " NORMAL "
+mode.insert = " INSERT "
+mode.select = " SELECT "
+
+# Severities counted by "diagnostics" / "workspace-diagnostics".
+# Add hint + info to see everything.
+diagnostics = ["hint", "info", "warning", "error"]
+workspace-diagnostics = ["hint", "info", "warning", "error"]
+
+# ── Element reference (Helix 25.07.1) ────────────────────────────────────────
+# mode                        current editor mode (see mode.normal/insert/select)
+# spinner                     LSP progress spinner
+# file-name                   path relative to the workspace
+# file-absolute-path          absolute path
+# file-base-name              file name only
+# file-modification-indicator "[+]" when unsaved, blank otherwise
+# file-encoding               encoding, only when different from UTF-8
+# file-line-ending            LF / CRLF
+# file-indent-style           indentation style (tabs / spaces)
+# read-only-indicator         "[readonly]" for unwritable files
+# total-line-numbers          total lines in the buffer
+# file-type                   language name
+# diagnostics                 per-buffer diagnostic counts
+# workspace-diagnostics       workspace-wide diagnostic counts
+# selections                  primary selection index / selection count
+# primary-selection-length    character count of primary selection
+# position                    cursor line:column
+# position-percentage         cursor position as % of file
+# separator                   draws the `separator` string
+# spacer                      draws a single space
+# version-control             git branch or detached commit hash
+# register                    current register contents
+#
+# Config sub-keys: left, center, right, separator, mode.normal, mode.insert,
+# mode.select, diagnostics, workspace-diagnostics.
+#
+# Your original lean layout, to switch back to once you've picked:
+# left   = ["mode", "file-name", "spinner", "diagnostics", "file-modification-indicator"]
+# center = []
+# right  = ["file-encoding", "file-type", "position"]

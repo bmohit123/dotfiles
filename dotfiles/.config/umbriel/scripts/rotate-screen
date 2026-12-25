@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Cycle the focused Umbriel output: normal -> 90 -> 180 -> 270 -> normal.
+
+Bound to Mod+Shift+R in ~/.config/umbriel/keybinds.toml.
+Shows a notification with the new rotation. The override lasts until
+the compositor exits.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+
+ROTATIONS = ("normal", "90", "180", "270")
+NOTIFY_TAG = "umbriel-rotate"  # same tag -> notifications replace each other
+
+
+def notify(title: str, body: str, urgency: str = "low") -> None:
+    """Fire-and-forget notification; never blocks or raises."""
+    exe = shutil.which("notify-send")
+    if exe is None:
+        return
+    subprocess.Popen(
+        [
+            exe,
+            "-a", "umbriel",
+            "-u", urgency,
+            "-t", "1500",
+            "-h", f"string:x-canonical-private-synchronous:{NOTIFY_TAG}",
+            title,
+            body,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def fail(msg: str) -> None:
+    notify("Rotation failed", msg, urgency="critical")
+    sys.exit(msg)
+
+
+def main() -> None:
+    try:
+        outputs = json.loads(
+            subprocess.check_output(["umbriel", "outputs", "--json"], text=True)
+        )
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError) as e:
+        fail(f"Could not query outputs: {e}")
+
+    # Single pass: prefer focused+enabled, fall back to first enabled.
+    output = fallback = None
+    for o in outputs:
+        if not o.get("enabled"):
+            continue
+        if o.get("focused"):
+            output = o
+            break
+        if fallback is None:
+            fallback = o
+    output = output or fallback
+    if output is None:
+        fail("No enabled Umbriel output found")
+
+    current = output.get("transform", "normal")
+    try:
+        nxt = ROTATIONS[(ROTATIONS.index(current) + 1) % len(ROTATIONS)]
+    except ValueError:
+        nxt = "90"
+
+    name = output.get("config_name") or output["name"]
+    try:
+        subprocess.run(
+            ["umbriel", "config", "set", f'output."{name}".transform', f'"{nxt}"'],
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as e:
+        fail(f"Could not rotate {name}: {e}")
+
+    label = "normal" if nxt == "normal" else f"{nxt}°"
+    notify("Screen rotated", f"{name}: {label}")
+
+
+if __name__ == "__main__":
+    main()
